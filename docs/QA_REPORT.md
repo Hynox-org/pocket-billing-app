@@ -1,0 +1,26 @@
+# Local QA evidence
+Environment: Node 24, SQLite database in disposable temporary directories, Chromium headless with isolated sessions. No live production or private preview was changed.
+- Two React builds passed.
+- 18 inherited billing/model tests: GST, discount and invoice arithmetic; regular and wholesale stock limits; group combined invoice; customer identity allocation; loyalty rewards; UPI URI helper (not wired to live V1 QR); WhatsApp text link format; admin category and subscription calculations; voice preference/structured commands.
+- API integration test: 13 categories, distinct authenticated vendor workspaces, pricing/trial persistence, correct 5/15-day trials, role-denied admin API, vendor server state isolated, paid invoice persistence, support ticket and admin reply, admin-created temporary password change, logout/login and database restart.
+- Browser test: Admin changes trial to 5 days and price ₹999, landing signup shows selected trial, actual account signs in and auto-opens guided tour at 390px; inventory/category/bill record and reload; Super Admin customer name/mobile/shop displayed; direct vendor admin URL is denied.
+- Specialized browser test: wholesale 10,000 × ₹100 one line, stock decremented on server; gaming four distinct players × ₹100 one combined pending bill, same ID becomes Paid through explicit manual cashier confirmation and four player details retained.
+- Previously verified responsive preview flows for all 13 categories (including 320px/390px QR close, 768px/1440px layouts), guides and PDF generation. Native voice hardware and WhatsApp app behavior, real payment transfer, load/security auditing and native app builds are **not** verified by these automated tests.
+
+### Restaurant and category operations update (V16)
+- Restaurant table preview: 390 px test, two table orders, pending/exit/reopen, same bill ID, payment release, non-restaurant nav isolation.
+- Staff account API test: distinct generated credentials; password change; waiter/chef role restrictions; table/staff attribution; shared kitchen ticket Delivered; pending then paid invoice, duplicate payment denial, stock deduction; staff disable/sign-out; 13 category registrations and tenant isolation still pass.
+- 13 mobile preview category operations + common Business Operations routes opened with no horizontal overflow or page errors. Staff/chef private interactive sample workspace checked independently. Preview uses local sample data only; genuine staff role APIs are in this source.
+- Standalone operations model tests cover actual supplier stock increments, variants, reference batch/serial/location records; food order queues, recipes, waste and preorder tracking; salon scheduling/packages/services; quotation, job and payment-note records; game reservation/credit/rate planning; restaurant area/reservation/notes/split-move protections. Some modules deliberately record planning or reference metadata, not a fully automatic checkout override or accounting ledger.
+- Native apps, authenticated production deployment, actual device WhatsApp share, physical printer/barcode hardware and payment gateway not verified. No offline transaction cache added. Optional connected print widths 58/80 mm/A4; must test the actual printer driver.
+
+### V17 category relevance and financial reporting
+Removed generic Business Operations from all vendor navigation. Stock businesses have supplier/return records inside Stock & purchases; quotations remain only for wholesale/electronics (service business uses its own job/quote workflow). Existing records are preserved. Reports → Revenue & financials shows billed sales, GST excluded net sales, collected and pending, documented expenses, and estimated profit/loss. Actual accounting profit depends on complete costs and settled refunds. Expense entries support cost of goods/services sold and operating cost classes; reference is optional. Model tests cover arithmetic in paise and category-specific gating.
+
+### Superseding latest V19 scope
+The prior estimated profit UI was removed per owner direction. Expenses are manual entries, with daily/monthly totals only. Sales/invoices and audit stay separate. Mobile 390 px sales/expense test verified no horizontal overflow, persisted expense entry and both totals. International phone metadata model tests (245 dialable country/territory codes), independent currency and region pricing model, seven real signup/login API countries, and UK landing browser signup/configured GBP price with fixed 15-day trial passed. Affiliate model and API end-to-end tests passed (attribution, separate session, qualifying subscription fee, six-month bound, 15% commission, manual payout and duplicate rejection). No actual payment, OTP, FX conversion, international POS tax localization or public deployment performed.
+
+## V20 pricing release
+- Verified all 14 approved market schedules across 13 categories, currency minor units (including BTN and three-decimal Gulf currencies), fixed international trial, India configurable trial, actual active seat count, tax-exclusive subscription calculation and historical fee snapshot. Both app builds succeeded.
+- India two staff and one chef: INR 799 + 450 = 1,249 base; illustrative GST 224.82; total 1,473.82.
+- No automated collection, automatic country tax filing/payment or real affiliate payouts.

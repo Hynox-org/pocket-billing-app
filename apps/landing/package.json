@@ -1,0 +1,37 @@
+{
+  "name": "pocket-billing-ai-landing",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/dev.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "@babel/generator": "^7.29.21",
+    "@babel/parser": "^7.29.21",
+    "@babel/traverse": "^7.29.20",
+    "@babel/types": "^7.29.20",
+    "@radix-ui/react-accordion": "^1.2.11",
+    "clsx": "^2.1.1",
+    "esbuild": "^0.25.12",
+    "framer-motion": "^12.43.0",
+    "lenis": "^1.3.17",
+    "lucide-react": "^0.468.0",
+    "prettier": "^3.10.3",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^6.30.1",
+    "sonner": "^2.0.7",
+    "tailwind-merge": "^2.6.0"
+  },
+  "private": true,
+  "devDependencies": {
+    "@sparticuz/chromium": "^158.0.1",
+    "playwright-core": "^1.66.1"
+  }
+}

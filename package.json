@@ -1,0 +1,23 @@
+{
+  "name": "pocket-billing-ai",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "setup": "npm --prefix apps/landing ci && npm --prefix apps/portal ci",
+    "build": "npm --prefix apps/landing run build && npm --prefix apps/portal run build",
+    "start": "node server/index.mjs",
+    "create-admin": "node server/create-admin.mjs",
+    "test": "npm --prefix apps/portal test && node --test tests/api.test.mjs",
+    "test:browser": "node tests/browser.test.mjs && node tests/specialized-browser.test.mjs",
+    "test:operations": "node --test apps/portal/scripts/inventory-operations.test.mjs apps/portal/src/vendor/BusinessOperationsModel.test.mjs apps/portal/src/vendor/FoodOperationsModel.test.mjs apps/portal/src/vendor/ServiceOperationsModel.test.js apps/portal/src/vendor/AdvancedCategoryModel.test.mjs apps/portal/src/vendor/FinanceModel.test.mjs",
+    "test:restaurant-ui": "node tests/restaurant-browser.test.mjs",
+    "test:international": "node --test apps/portal/src/shared/CountryPhoneModel.test.mjs tests/market-plans.test.mjs tests/international-api.test.mjs",
+    "test:affiliate": "node --test tests/affiliate.test.mjs tests/affiliate-api.test.mjs",
+    "test:global-ui": "node tests/international-browser.test.mjs",
+    "test:affiliate-ui": "node tests/affiliate-browser.test.mjs"
+  }
+}

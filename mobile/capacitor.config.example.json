@@ -1,0 +1,6 @@
+{
+  "appId": "in.hynox.pocketbilling",
+  "appName": "Pocket Billing AI",
+  "webDir": "../apps/portal/dist",
+  "server": {"url": "https://YOUR-DEPLOYED-DOMAIN.example/login", "cleartext": false}
+}
