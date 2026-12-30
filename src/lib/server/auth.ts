@@ -1,0 +1,207 @@
+import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
+import { promisify } from 'node:util';
+import type { NextResponse } from 'next/server';
+import { normalizePhone } from '@/lib/shared/countryPhone';
+import { getSupabaseAdmin } from '@/lib/server/supabaseAdmin';
+import { fail } from '@/lib/server/http';
+import type { UserRole } from '@/lib/shared/types';
+
+const scrypt = promisify(scryptCb);
+
+export const SESSION_COOKIE = 'pb_session';
+export const AFFILIATE_COOKIE = 'pb_affiliate_session';
+export const SESSION_TTL_MS = 7 * 86_400_000;
+export const STAFF_ROLES: readonly string[] = ['waiter', 'chef'];
+
+export function loginName(value: unknown, role: 'vendor' | 'admin' | 'staff' = 'vendor', country = 'IN'): string {
+  const v = String(value || '').trim();
+  if (role === 'staff') {
+    return /^PB-[A-F0-9]{14}$/i.test(v) ? v.toUpperCase() : '';
+  }
+  if (role === 'admin') {
+    const email = v.toLowerCase();
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 160 ? email : '';
+  }
+  return normalizePhone(v, country);
+}
+
+export function strongPassword(password: unknown, role = 'vendor'): password is string {
+  return typeof password === 'string' && password.length >= (role === 'admin' ? 12 : 10) && password.length <= 128;
+}
+
+export async function hashPassword(password: string): Promise<string> {
+  const salt = randomBytes(16).toString('hex');
+  const key = (await scrypt(password, salt, 64)) as Buffer;
+  return `scrypt:${salt}:${key.toString('hex')}`;
+}
+
+export async function verifyPassword(password: unknown, encoded: string): Promise<boolean> {
+  try {
+    const [scheme, salt, hex] = encoded.split(':');
+    if (scheme !== 'scrypt' || typeof password !== 'string' || password.length > 128 || !salt || !hex) {
+      return false;
+    }
+    const key = (await scrypt(password, salt, 64)) as Buffer;
+    const expected = Buffer.from(hex, 'hex');
+    return expected.length === key.length && timingSafeEqual(expected, key);
+  } catch {
+    return false;
+  }
+}
+
+let cachedDummyHash: Promise<string> | null = null;
+export function getDummyHash(): Promise<string> {
+  if (!cachedDummyHash) cachedDummyHash = hashPassword(randomBytes(24).toString('hex'));
+  return cachedDummyHash;
+}
+
+export function hashToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+export function readCookie(req: Request, name: string): string {
+  const header = req.headers.get('cookie') || '';
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = header.match(new RegExp(`(?:^|;\\s*)${escaped}=([A-Za-z0-9_-]{30,100})(?:;|$)`));
+  return match?.[1] || '';
+}
+
+function cookieOptions(maxAgeSeconds: number) {
+  return {
+    path: '/',
+    httpOnly: true,
+    sameSite: 'lax' as const,
+    secure: process.env.NODE_ENV === 'production',
+    maxAge: maxAgeSeconds,
+  };
+}
+
+export async function issueUserSession(res: NextResponse, userId: string): Promise<void> {
+  const sb = getSupabaseAdmin();
+  const token = randomBytes(32).toString('base64url');
+  const now = Date.now();
+  await sb.from('sessions').delete().lt('expires_at', now);
+  const { error } = await sb.from('sessions').insert({
+    token_hash: hashToken(token),
+    user_id: userId,
+    expires_at: now + SESSION_TTL_MS,
+  });
+  if (error) fail(500, 'Could not create session.');
+  res.cookies.set(SESSION_COOKIE, token, cookieOptions(Math.floor(SESSION_TTL_MS / 1000)));
+}
+
+export async function clearUserSession(req: Request, res: NextResponse): Promise<void> {
+  const token = readCookie(req, SESSION_COOKIE);
+  if (token) {
+    try {
+      await getSupabaseAdmin().from('sessions').delete().eq('token_hash', hashToken(token));
+    } catch {
+      // Ignore deletion errors on logout
+    }
+  }
+  res.cookies.set(SESSION_COOKIE, '', cookieOptions(0));
+}
+
+export async function issueAffiliateSession(res: NextResponse, affiliateId: string): Promise<void> {
+  const sb = getSupabaseAdmin();
+  const token = randomBytes(32).toString('base64url');
+  const now = Date.now();
+  await sb.from('affiliate_sessions').delete().lt('expires_at', now);
+  const { error } = await sb.from('affiliate_sessions').insert({
+    token_hash: hashToken(token),
+    affiliate_id: affiliateId,
+    expires_at: now + SESSION_TTL_MS,
+  });
+  if (error) fail(500, 'Could not create affiliate session.');
+  res.cookies.set(AFFILIATE_COOKIE, token, cookieOptions(Math.floor(SESSION_TTL_MS / 1000)));
+}
+
+export async function clearAffiliateSession(req: Request, res: NextResponse): Promise<void> {
+  const token = readCookie(req, AFFILIATE_COOKIE);
+  if (token) {
+    try {
+      await getSupabaseAdmin().from('affiliate_sessions').delete().eq('token_hash', hashToken(token));
+    } catch {
+      // Ignore deletion errors on logout
+    }
+  }
+  res.cookies.set(AFFILIATE_COOKIE, '', cookieOptions(0));
+}
+
+export interface SessionUser {
+  id: string;
+  login: string;
+  display_name: string;
+  email: string | null;
+  role: UserRole;
+  vendor_id: string | null;
+  must_change: boolean;
+}
+
+export async function getSessionUser(req: Request): Promise<SessionUser | null> {
+  const token = readCookie(req, SESSION_COOKIE);
+  if (!token) return null;
+  const sb = getSupabaseAdmin();
+  const { data: session } = await sb
+    .from('sessions')
+    .select('user_id, expires_at')
+    .eq('token_hash', hashToken(token))
+    .gt('expires_at', Date.now())
+    .maybeSingle();
+  if (!session) return null;
+
+  const { data: user } = await sb
+    .from('users')
+    .select('id, login, display_name, email, role, staff_role, staff_active, vendor_id, must_change')
+    .eq('id', session.user_id)
+    .eq('staff_active', true)
+    .maybeSingle();
+  if (!user) return null;
+
+  return {
+    id: user.id,
+    login: user.login,
+    display_name: user.display_name,
+    email: user.email,
+    role: (user.staff_role || user.role) as UserRole,
+    vendor_id: user.vendor_id,
+    must_change: Boolean(user.must_change),
+  };
+}
+
+export async function requireSessionUser(
+  req: Request,
+  role?: 'vendor' | 'admin' | 'staff',
+  checkMustChange = true
+): Promise<SessionUser> {
+  const user = await getSessionUser(req);
+  if (!user) fail(401, 'Sign in required.');
+  if (role === 'staff') {
+    if (!STAFF_ROLES.includes(user.role)) fail(403, 'Staff login required.');
+  } else if (role && user.role !== role) {
+    fail(403, 'You do not have access to this portal.');
+  }
+  if (checkMustChange && user.must_change) {
+    fail(403, 'Change your temporary password before accessing the workspace.');
+  }
+  return user;
+}
+
+export async function getSessionAffiliateId(req: Request): Promise<string | null> {
+  const token = readCookie(req, AFFILIATE_COOKIE);
+  if (!token) return null;
+  const sb = getSupabaseAdmin();
+  const { data: session } = await sb
+    .from('affiliate_sessions')
+    .select('affiliate_id, expires_at')
+    .eq('token_hash', hashToken(token))
+    .gt('expires_at', Date.now())
+    .maybeSingle();
+  return session?.affiliate_id || null;
+}
+
+export async function requireSessionAffiliateId(req: Request): Promise<string> {
+  const id = await getSessionAffiliateId(req);
+  if (!id) fail(401, 'Affiliate sign-in required.');
+  return id;
+}
