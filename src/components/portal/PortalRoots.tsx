@@ -117,10 +117,19 @@ function useRemoteState(endpoint: string, unwrap: (r: any) => any, loginRedirect
 
   useEffect(() => {
     if (endpoint !== '/api/vendor/workspace') return;
-    const timer = setInterval(async () => {
-      if (pending.current || failed.current || !ref.current || ref.current.type !== 'Restaurants') return;
+    const poll = async () => {
+      if (
+        document.visibilityState !== 'visible' ||
+        pending.current ||
+        failed.current ||
+        !ref.current ||
+        ref.current.type !== 'Restaurants'
+      ) {
+        return;
+      }
       try {
-        const r = await api(endpoint);
+        const r = await api(`${endpoint}?since=${rev.current}`);
+        if (r?.unchanged) return;
         const v = unwrap(r);
         if (!pending.current && !failed.current && v.revision > rev.current) {
           ref.current = v;
@@ -131,8 +140,18 @@ function useRemoteState(endpoint: string, unwrap: (r: any) => any, loginRedirect
       } catch {
         // Ignore transient poll errors
       }
-    }, 2000);
-    return () => clearInterval(timer);
+    };
+    const timer = setInterval(poll, 2500);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') poll();
+    };
+    window.addEventListener('focus', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', onVisible);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [endpoint, unwrap]);
 
   const recover = () => {
@@ -222,11 +241,16 @@ export function AdminRoot() {
   const r = remote.value;
   const [selected, setSelected] = useState<string | null>(null);
   const [enquiries, setEnquiries] = useState<any[]>([]);
+  const enquiriesLoaded = useRef(false);
 
-  useEffect(() => {
+  const loadEnquiries = useCallback(() => {
+    if (enquiriesLoaded.current) return;
+    enquiriesLoaded.current = true;
     api('/api/admin/enquiries')
       .then((x: any) => setEnquiries(x.enquiries))
-      .catch(() => {});
+      .catch(() => {
+        enquiriesLoaded.current = false;
+      });
   }, []);
 
   if (!r) {
@@ -277,6 +301,7 @@ export function AdminRoot() {
         back={() => setSelected(r.vendors[0]?.id || null)}
         onLogout={logout}
         enquiries={enquiries}
+        onLoadEnquiries={loadEnquiries}
       />
     </>
   );
@@ -331,6 +356,9 @@ export function StaffRoot() {
 }
 
 export function AffiliateRoot({ path }: { path: string }) {
+  const [initialDashboard, setInitialDashboard] = useState<any>(null);
+  const [resolved, setResolved] = useState(path !== '/affiliate');
+
   useEffect(() => {
     if (path !== '/affiliate') return;
     if (STORAGE_MODE === 'local') {
@@ -338,12 +366,16 @@ export function AffiliateRoot({ path }: { path: string }) {
       return;
     }
     api('/api/affiliate/dashboard')
-      .then(() => window.location.replace('/affiliate/dashboard'))
+      .then((data) => {
+        setInitialDashboard(data);
+        setResolved(true);
+        window.history.replaceState(null, '', '/affiliate/dashboard');
+      })
       .catch(() => window.location.replace('/affiliate/join'));
   }, [path]);
 
-  if (path === '/affiliate') {
+  if (!resolved) {
     return <main className="auth-shell">Redirecting to affiliate portal…</main>;
   }
-  return <AffiliatePortal path={path} />;
+  return <AffiliatePortal path={path === '/affiliate' ? '/affiliate/dashboard' : path} initialDashboard={initialDashboard} />;
 }

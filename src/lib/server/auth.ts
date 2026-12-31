@@ -83,7 +83,9 @@ export async function issueUserSession(res: NextResponse, userId: string): Promi
   const sb = getSupabaseAdmin();
   const token = randomBytes(32).toString('base64url');
   const now = Date.now();
-  await sb.from('sessions').delete().lt('expires_at', now);
+  if (Math.random() < 0.05) {
+    await sb.from('sessions').delete().lt('expires_at', now);
+  }
   const { error } = await sb.from('sessions').insert({
     token_hash: hashToken(token),
     user_id: userId,
@@ -109,7 +111,9 @@ export async function issueAffiliateSession(res: NextResponse, affiliateId: stri
   const sb = getSupabaseAdmin();
   const token = randomBytes(32).toString('base64url');
   const now = Date.now();
-  await sb.from('affiliate_sessions').delete().lt('expires_at', now);
+  if (Math.random() < 0.05) {
+    await sb.from('affiliate_sessions').delete().lt('expires_at', now);
+  }
   const { error } = await sb.from('affiliate_sessions').insert({
     token_hash: hashToken(token),
     affiliate_id: affiliateId,

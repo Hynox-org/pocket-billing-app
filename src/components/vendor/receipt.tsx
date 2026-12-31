@@ -25,12 +25,15 @@ function UPIImageField({profile,set,notify}){
  return <div className="upi-upload"><h3>Upload your UPI QR code</h3><p>Use the reusable receiving QR from your own payment app or bank, not a temporary or fixed-amount QR. The image is shown unchanged at checkout.</p><label className="field"><span>QR image (PNG, JPG or WebP)</span><input type="file" accept="image/png,image/jpeg,image/webp" aria-label="Upload UPI QR image" onChange={upload} disabled={busy}/></label>{error&&<p role="alert" className="error">{error}</p>}{busy&&<p>Reading image…</p>}{validQRImage(profile.upiQRImage)&&<div className="qr-upload-preview"><img alt="Saved UPI QR preview" src={profile.upiQRImage}/><Btn variant="secondary" icon={Trash2} onClick={()=>set('upiQRImage','')}>Remove QR image</Btn></div>}<p className="tiny-note">The uploaded QR image is stored with your business account. A QR upload is not proof of merchant approval or a verified payment.</p></div>
 }
 
+const receiptLinkCache=new Map();
+
 function Receipt({data,applyReward,order,onClose,notify,markPaid,goSettings,onResumeGroup,readOnly=false}){
  useDialogLock(onClose);
  const [showReceiptQR,setShowReceiptQR]=useState(false);
  const [receivedMethod,setReceivedMethod]=useState(order.method==='Pay Later'?'Cash':order.method);
- const [shareLink,setShareLink]=useState(null);
- const [shareLoading,setShareLoading]=useState(STORAGE_MODE==='api');
+ const cacheKey=`${order.id}:${order.status}:${order.phone||''}`;
+ const [shareLink,setShareLink]=useState(()=>receiptLinkCache.get(cacheKey)||null);
+ const [shareLoading,setShareLoading]=useState(()=>STORAGE_MODE==='api'&&!receiptLinkCache.has(cacheKey));
 
  useEffect(()=>{
   let active=true;
@@ -40,10 +43,16 @@ function Receipt({data,applyReward,order,onClose,notify,markPaid,goSettings,onRe
    setShareLoading(false);
    return;
   }
+  const cached=receiptLinkCache.get(cacheKey);
+  if(cached){
+   setShareLink(cached);
+   setShareLoading(false);
+   return;
+  }
   setShareLoading(true);
   setShareLink(null);
   api(`/api/vendor/receipt-link?orderId=${encodeURIComponent(order.id)}`)
-   .then(res=>{if(active)setShareLink(res)})
+   .then(res=>{receiptLinkCache.set(cacheKey,res);if(active)setShareLink(res)})
    .catch(()=>{
     if(!active)return;
     const fallback=whatsappLink(order)||`https://wa.me/?text=${encodeURIComponent(receiptShareMessage(order))}`;
@@ -51,7 +60,7 @@ function Receipt({data,applyReward,order,onClose,notify,markPaid,goSettings,onRe
    })
    .finally(()=>{if(active)setShareLoading(false)});
   return()=>{active=false};
- },[order.id]);
+ },[order.id,cacheKey]);
 
  return createPortal(
   <div className="modal-backdrop portal-backdrop" onClick={onClose}>

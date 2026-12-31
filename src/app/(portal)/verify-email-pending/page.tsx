@@ -50,8 +50,12 @@ export default function VerifyEmailPendingPage() {
 
   useEffect(() => {
     if (status !== 'pending') return;
-    const interval = setInterval(checkStatus, 2500);
-    const onFocus = () => checkStatus();
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') checkStatus();
+    }, 2500);
+    const onFocus = () => {
+      if (document.visibilityState === 'visible') checkStatus();
+    };
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onFocus);
     return () => {

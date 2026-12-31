@@ -48,10 +48,10 @@ function TotalsCard({entry}){
  const paid=entry.paid??entry.paidCommission??entry.paidPayout;
  return <article className="panel" style={{...panel,...stack}}><div style={row}><b>{currency} totals</b><Wallet size={19}/></div>{[['Eligible received fees',eligible],['Commission earned',earned],['Pending manual payout',unpaid],['Recorded paid out',paid]].map(([k,v])=><div style={row} key={k}><span style={muted}>{k}</span><strong>{amount(v,currency)}</strong></div>)}</article>
 }
-function AffiliateDashboard(){
- const [dashboard,setDashboard]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[copyStatus,setCopyStatus]=useState('');
+function AffiliateDashboard({initialDashboard=null}){
+ const [dashboard,setDashboard]=useState(initialDashboard),[busy,setBusy]=useState(false),[error,setError]=useState(''),[copyStatus,setCopyStatus]=useState('');
  const refresh=async()=>{if(busy)return;setBusy(true);setError('');try{const result=await api('/api/affiliate/dashboard');setDashboard(result)}catch(e){if(e.status===401||e.status===403){location.replace('/affiliate/login');return}setError(e.message)}finally{setBusy(false)}};
- useEffect(()=>{refresh()},[]);
+ useEffect(()=>{if(!initialDashboard)refresh()},[initialDashboard]);
  const signOut=async()=>{if(busy)return;try{setBusy(true);await api('/api/affiliate/logout',{method:'POST',body:{}});location.assign('/affiliate/login')}catch(e){setError(e.message)}finally{setBusy(false)}};
  async function copy(text,label){if(!text)return;try{await navigator.clipboard.writeText(text);setCopyStatus(label+' copied.')}catch{setCopyStatus('Copy unavailable. Select the field and copy it manually.');}}
  const profile=dashboard?.profile||dashboard?.affiliate||{};
@@ -77,9 +77,9 @@ function AffiliateDashboard(){
 }
 /** Entry points /affiliate/join, /affiliate/login, /affiliate/dashboard. /affiliate
  * opens the signed-in dashboard; unauthorized users are redirected to sign in. */
-export function AffiliatePortal({path='/affiliate/dashboard'}){
+export function AffiliatePortal({path='/affiliate/dashboard',initialDashboard=null}){
  if(path==='/affiliate/join'||path==='/affiliate/register')return <AffiliateAuth register={true}/>;
  if(path==='/affiliate/login')return <AffiliateAuth register={false}/>;
- return <AffiliateDashboard/>;
+ return <AffiliateDashboard initialDashboard={initialDashboard}/>;
 }
 export default AffiliatePortal;

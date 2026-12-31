@@ -115,7 +115,17 @@ function vendorFromRow(row: any): VendorRecord {
   };
 }
 
-async function getPlatform(): Promise<{ categoryPlans: CategoryPlan[]; revision: number }> {
+let cachedPlatform: { value: { categoryPlans: CategoryPlan[]; revision: number }; expiresAt: number } | null = null;
+const PLATFORM_CACHE_TTL_MS = 5 * 60_000;
+
+function invalidatePlatformCache() {
+  cachedPlatform = null;
+}
+
+async function getPlatform(forceRefresh = false): Promise<{ categoryPlans: CategoryPlan[]; revision: number }> {
+  if (!forceRefresh && cachedPlatform && cachedPlatform.expiresAt > Date.now()) {
+    return cachedPlatform.value;
+  }
   const sb = getSupabaseAdmin();
   const { data: row, error } = await sb
     .from('platform')
@@ -135,7 +145,9 @@ async function getPlatform(): Promise<{ categoryPlans: CategoryPlan[]; revision:
       updated_at: new Date().toISOString(),
     });
     if (insertErr) fail(500, 'Could not initialize platform pricing.');
-    return { categoryPlans: seeded, revision: 1 };
+    const value = { categoryPlans: seeded, revision: 1 };
+    cachedPlatform = { value, expiresAt: Date.now() + PLATFORM_CACHE_TTL_MS };
+    return value;
   }
 
   const existingPlans = Array.isArray(row.plans) ? row.plans : [];
@@ -152,10 +164,14 @@ async function getPlatform(): Promise<{ categoryPlans: CategoryPlan[]; revision:
       })
       .eq('id', 1)
       .eq('revision', row.revision);
-    return { categoryPlans: upgraded, revision: nextRevision };
+    const value = { categoryPlans: upgraded, revision: nextRevision };
+    cachedPlatform = { value, expiresAt: Date.now() + PLATFORM_CACHE_TTL_MS };
+    return value;
   }
 
-  return { categoryPlans: existingPlans, revision: Number(row.revision || 0) };
+  const value = { categoryPlans: existingPlans, revision: Number(row.revision || 0) };
+  cachedPlatform = { value, expiresAt: Date.now() + PLATFORM_CACHE_TTL_MS };
+  return value;
 }
 
 async function getVendorById(id: string | null): Promise<VendorRecord | null> {
@@ -514,14 +530,19 @@ async function createVendorInDb(opts: {
   days?: number;
   owner?: string;
   country?: string;
+  trialDays?: number;
   referralAffiliateId?: string | null;
   referralCode?: string | null;
 }): Promise<VendorRecord> {
   const sb = getSupabaseAdmin();
   const country = normalizeCountry(opts.country || 'IN');
-  const { categoryPlans } = await getPlatform();
-  const plan = resolveMarketPlan(categoryPlans, opts.type, country);
-  const days = country === 'IN' ? (opts.days ?? plan.trialDays) : 15;
+  let resolvedTrialDays = opts.trialDays;
+  if (resolvedTrialDays === undefined && country === 'IN') {
+    const { categoryPlans } = await getPlatform();
+    const plan = resolveMarketPlan(categoryPlans, opts.type, country);
+    resolvedTrialDays = plan.trialDays;
+  }
+  const days = country === 'IN' ? (opts.days ?? resolvedTrialDays ?? 15) : 15;
   const meta = {
     country,
     referralAffiliateId: opts.referralAffiliateId || null,
@@ -594,16 +615,17 @@ export const supabaseRepository: ServerRepository = {
     if (!x.email) fail(400, 'Enter a valid email address to verify your account.');
     if (!strongPassword(payload.password)) fail(400, 'Use a password between 10 and 128 characters.');
 
-    const { data: existing } = await sb.from('users').select('id').eq('login', x.mobile).maybeSingle();
+    const [{ data: existing }, { data: existingEmail }] = await Promise.all([
+      sb.from('users').select('id').eq('login', x.mobile).maybeSingle(),
+      sb
+        .from('users')
+        .select('id')
+        .eq('email', x.email)
+        .eq('role', 'vendor')
+        .is('staff_role', null)
+        .maybeSingle(),
+    ]);
     if (existing) fail(409, 'An account already exists for this mobile number. Sign in instead.');
-
-    const { data: existingEmail } = await sb
-      .from('users')
-      .select('id')
-      .eq('email', x.email)
-      .eq('role', 'vendor')
-      .is('staff_role', null)
-      .maybeSingle();
     if (existingEmail) fail(409, 'An account already exists for this email address. Sign in instead.');
 
     let referralAffiliateId: string | null = null;
@@ -626,6 +648,7 @@ export const supabaseRepository: ServerRepository = {
       name: x.business,
       type: x.type,
       days: x.plan.trialDays,
+      trialDays: x.plan.trialDays,
       owner: x.name,
       country: x.country,
       referralAffiliateId,
@@ -655,7 +678,9 @@ export const supabaseRepository: ServerRepository = {
     }
 
     const now = Date.now();
-    await sb.from('email_verifications').delete().lt('expires_at', now);
+    if (Math.random() < 0.05) {
+      await sb.from('email_verifications').delete().lt('expires_at', now);
+    }
     const verifyId = randomUUID();
     const verifyToken = randomBytes(32).toString('base64url');
     const sessionPlaceholder = randomBytes(32).toString('base64url');
@@ -722,7 +747,9 @@ export const supabaseRepository: ServerRepository = {
     }
 
     const now = Date.now();
-    await sb.from('email_verifications').delete().lt('expires_at', now);
+    if (Math.random() < 0.05) {
+      await sb.from('email_verifications').delete().lt('expires_at', now);
+    }
 
     const { data: recent } = await sb
       .from('email_verifications')
@@ -876,7 +903,9 @@ export const supabaseRepository: ServerRepository = {
     }
 
     const now = Date.now();
-    await sb.from('password_reset_tokens').delete().lt('expires_at', now);
+    if (Math.random() < 0.05) {
+      await sb.from('password_reset_tokens').delete().lt('expires_at', now);
+    }
 
     const { data: recent } = await sb
       .from('password_reset_tokens')
@@ -1322,7 +1351,7 @@ export const supabaseRepository: ServerRepository = {
 
   async saveRegistry(payload: { revision: number; categoryPlans: CategoryPlan[]; vendors: VendorRecord[] }): Promise<RegistryPayload> {
     const sb = getSupabaseAdmin();
-    const cur = await getPlatform();
+    const cur = await getPlatform(true);
     if (payload.revision !== cur.revision) fail(409, 'Admin records changed. Reload first.');
 
     const plans = plansInput(payload.categoryPlans || []);
@@ -1367,6 +1396,7 @@ export const supabaseRepository: ServerRepository = {
       .maybeSingle();
     if (pErr) fail(500, 'Could not save category plans.');
     if (!updatedPlatform) fail(409, 'Admin records changed. Reload first.');
+    invalidatePlatformCache();
 
     for (const newV of list) {
       let old = existingVendors.get(newV.id);

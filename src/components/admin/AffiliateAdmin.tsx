@@ -48,10 +48,14 @@ export function AffiliateAdmin({blocked=false}){
   if(!confirmed||reference.trim().length<3){setError('Confirm that payment was already sent and enter its reference.');return;}
   setBusy(true);setError('');setMessage('');
   try{
-   await api('/api/admin/affiliates/payout',{method:'POST',body:{affiliateId:selectedRow.affiliateId,vendorId:selectedRow.vendorId,month:selectedRow.month,reference:reference.trim()}});
+   const updatedSummary=await api('/api/admin/affiliates/payout',{method:'POST',body:{affiliateId:selectedRow.affiliateId,vendorId:selectedRow.vendorId,month:selectedRow.month,reference:reference.trim()}});
    setMessage('Manual payout record saved. No payment was sent by this application.');
    setSelected(null);setReference('');setConfirmed(false);
-   setData(await api('/api/admin/affiliates'));
+   if(updatedSummary?.affiliate?.id){
+    setData(prev=>prev?{...prev,affiliates:list(prev.affiliates).map(a=>a?.affiliate?.id===updatedSummary.affiliate.id?updatedSummary:a)}:prev);
+   }else{
+    setData(await api('/api/admin/affiliates'));
+   }
   }catch(e){setError(e.message)}finally{setBusy(false)}
  }
  return <div className="affiliate-admin" style={stack}>
