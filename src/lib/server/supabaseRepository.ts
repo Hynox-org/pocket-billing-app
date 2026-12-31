@@ -23,6 +23,7 @@ import {
   getDummyHash,
   hashPassword,
   hashToken,
+  invalidateUserSessionsCache,
   loginName,
   STAFF_ROLES,
   strongPassword,
@@ -189,6 +190,20 @@ async function getAllVendors(): Promise<VendorRecord[]> {
   return (data || []).map(vendorFromRow);
 }
 
+async function getVendorSummaries(affiliateId?: string): Promise<VendorRecord[]> {
+  const sb = getSupabaseAdmin();
+  let query = sb
+    .from('vendors')
+    .select('id, name, type, created_at, meta')
+    .order('created_at', { ascending: true });
+  if (affiliateId) {
+    query = query.eq('meta->>referralAffiliateId', affiliateId);
+  }
+  const { data, error } = await query;
+  if (error) fail(500, 'Could not load vendor summaries.');
+  return (data || []).map((row) => vendorFromRow({ ...row, data: {}, revision: 0 }));
+}
+
 async function getSeatCounts(vendorIds?: string[]): Promise<Map<string, { staffCount: number; chefCount: number }>> {
   const sb = getSupabaseAdmin();
   let query = sb
@@ -226,10 +241,16 @@ function publicCategoriesFromPlans(categoryPlans: CategoryPlan[], country = 'IN'
   );
 }
 
-async function buildVendorResponse(v: VendorRecord): Promise<VendorWorkspaceResponse> {
-  const platform = await getPlatform();
+async function buildVendorResponse(v: VendorRecord, preloadedSeatCounts?: Map<string, { staffCount: number; chefCount: number }>): Promise<VendorWorkspaceResponse> {
+  const [platform, countsMap] = await Promise.all([
+    getPlatform(),
+    v.type === 'Restaurants'
+      ? preloadedSeatCounts
+        ? Promise.resolve(preloadedSeatCounts)
+        : getSeatCounts([v.id])
+      : Promise.resolve(new Map<string, { staffCount: number; chefCount: number }>()),
+  ]);
   const plan = resolveMarketPlan(platform.categoryPlans, v.type, v.country);
-  const countsMap = v.type === 'Restaurants' ? await getSeatCounts([v.id]) : new Map();
   const counts = countsMap.get(v.id) || { staffCount: 0, chefCount: 0 };
   return {
     vendor: v,
@@ -1011,6 +1032,7 @@ export const supabaseRepository: ServerRepository = {
     }
 
     await sb.from('sessions').delete().eq('user_id', user.id);
+    invalidateUserSessionsCache(user.id);
 
     return {
       email: user.email || null,
@@ -1113,21 +1135,33 @@ export const supabaseRepository: ServerRepository = {
       .eq('id', userId);
     if (error) fail(500, 'Could not update password.');
     await sb.from('sessions').delete().eq('user_id', userId);
+    invalidateUserSessionsCache(userId);
     return {
       redirect: effectiveRole === 'admin' ? '/admin' : STAFF_ROLES.includes(effectiveRole) ? '/staff' : '/app?tour=1',
     };
   },
 
-  async getVendorWorkspace(userId: string): Promise<VendorWorkspaceResponse> {
-    const u = await getUserRow(userId);
-    const v = await requireActiveVendor(u.vendor_id);
-    return buildVendorResponse(v);
+  async getVendorWorkspace(userId: string, knownVendorId?: string | null): Promise<VendorWorkspaceResponse> {
+    const vendorId = knownVendorId !== undefined ? knownVendorId : (await getUserRow(userId)).vendor_id;
+    const [v, seatCounts] = await Promise.all([
+      requireActiveVendor(vendorId),
+      vendorId ? getSeatCounts([vendorId]) : Promise.resolve(new Map<string, { staffCount: number; chefCount: number }>()),
+    ]);
+    return buildVendorResponse(v, v.type === 'Restaurants' ? seatCounts : undefined);
   },
 
-  async saveVendorWorkspace(userId: string, revision: number, rawData: WorkspaceData): Promise<VendorWorkspaceResponse> {
+  async saveVendorWorkspace(
+    userId: string,
+    revision: number,
+    rawData: WorkspaceData,
+    knownUser?: { vendor_id: string | null; display_name: string }
+  ): Promise<VendorWorkspaceResponse> {
     const sb = getSupabaseAdmin();
-    const u = await getUserRow(userId);
-    const v = await requireActiveVendor(u.vendor_id);
+    const u = knownUser || (await getUserRow(userId));
+    const [v, seatCounts] = await Promise.all([
+      requireActiveVendor(u.vendor_id),
+      u.vendor_id ? getSeatCounts([u.vendor_id]) : Promise.resolve(new Map<string, { staffCount: number; chefCount: number }>()),
+    ]);
     if (!Number.isSafeInteger(revision) || revision !== v.revision) {
       fail(409, 'Workspace changed in another tab. Reload before continuing.');
     }
@@ -1149,20 +1183,25 @@ export const supabaseRepository: ServerRepository = {
       .maybeSingle();
     if (error) fail(500, 'Could not save workspace.');
     if (!updated) fail(409, 'Workspace changed in another tab. Reload.');
-    return buildVendorResponse(vendorFromRow(updated));
+    return buildVendorResponse(vendorFromRow(updated), v.type === 'Restaurants' ? seatCounts : undefined);
   },
 
-  async listVendorStaff(userId: string): Promise<StaffAccount[]> {
-    const u = await getUserRow(userId);
-    const v = await requireRestaurant(u.vendor_id);
-    const { data, error } = await getSupabaseAdmin()
-      .from('users')
-      .select('id, login, display_name, staff_role, staff_active, must_change')
-      .eq('vendor_id', v.id)
-      .not('staff_role', 'is', null)
-      .order('created_at', { ascending: true });
-    if (error) fail(500, 'Could not load staff list.');
-    return (data || []).map((row) => ({
+  async listVendorStaff(userId: string, knownVendorId?: string | null): Promise<StaffAccount[]> {
+    const vendorId = knownVendorId !== undefined ? knownVendorId : (await getUserRow(userId)).vendor_id;
+    const [v, staffRes] = await Promise.all([
+      requireRestaurant(vendorId),
+      vendorId
+        ? getSupabaseAdmin()
+            .from('users')
+            .select('id, login, display_name, staff_role, staff_active, must_change')
+            .eq('vendor_id', vendorId)
+            .not('staff_role', 'is', null)
+            .order('created_at', { ascending: true })
+        : Promise.resolve({ data: [] as any[], error: null }),
+    ]);
+    if (staffRes.error) fail(500, 'Could not load staff list.');
+    void v;
+    return (staffRes.data || []).map((row) => ({
       id: row.id,
       login: row.login,
       name: row.display_name,
@@ -1172,15 +1211,29 @@ export const supabaseRepository: ServerRepository = {
     }));
   },
 
-  async createVendorStaff(userId: string, nameRaw: string, role: 'waiter' | 'chef'): Promise<Record<string, unknown>> {
+  async createVendorStaff(
+    userId: string,
+    nameRaw: string,
+    role: 'waiter' | 'chef',
+    knownVendorId?: string | null
+  ): Promise<Record<string, unknown>> {
     const sb = getSupabaseAdmin();
-    const u = await getUserRow(userId);
-    const v = await requireRestaurant(u.vendor_id);
+    const vendorId = knownVendorId !== undefined ? knownVendorId : (await getUserRow(userId)).vendor_id;
+    const [v, activeCountRes] = await Promise.all([
+      requireRestaurant(vendorId),
+      vendorId
+        ? sb
+            .from('users')
+            .select('id', { count: 'exact', head: true })
+            .eq('vendor_id', vendorId)
+            .not('staff_role', 'is', null)
+            .eq('staff_active', true)
+        : Promise.resolve({ count: 0 }),
+    ]);
     if (!['Active', 'Trial'].includes(vendorStatus(v))) fail(403, 'Restaurant account is inactive.');
     const name = str(nameRaw, 80);
     if (!name || !STAFF_ROLES.includes(role)) fail(400, 'Enter staff name and choose waiter or chef.');
-    const existing = await supabaseRepository.listVendorStaff(userId);
-    if (existing.filter((s) => s.active).length >= 100) fail(400, 'Active staff limit reached.');
+    if ((activeCountRes.count || 0) >= 100) fail(400, 'Active staff limit reached.');
 
     const login = `PB-${randomBytes(7).toString('hex').toUpperCase()}`;
     const password = randomBytes(12).toString('base64url');
@@ -1203,10 +1256,10 @@ export const supabaseRepository: ServerRepository = {
     return { id, login, name, role, password, link: '/staff/login' };
   },
 
-  async disableVendorStaff(userId: string, staffId: string): Promise<StaffAccount[]> {
+  async disableVendorStaff(userId: string, staffId: string, knownVendorId?: string | null): Promise<StaffAccount[]> {
     const sb = getSupabaseAdmin();
-    const u = await getUserRow(userId);
-    const v = await requireRestaurant(u.vendor_id);
+    const vendorId = knownVendorId !== undefined ? knownVendorId : (await getUserRow(userId)).vendor_id;
+    const v = await requireRestaurant(vendorId);
     const { data, error } = await sb
       .from('users')
       .update({ staff_active: false })
@@ -1217,20 +1270,48 @@ export const supabaseRepository: ServerRepository = {
       .maybeSingle();
     if (error) fail(500, 'Could not disable staff account.');
     if (!data) fail(404, 'Staff account not found');
-    await sb.from('sessions').delete().eq('user_id', staffId);
-    await sb.from('vendors').update({ revision: v.revision + 1 }).eq('id', v.id);
-    return supabaseRepository.listVendorStaff(userId);
+    invalidateUserSessionsCache(staffId);
+    const [, , listRes] = await Promise.all([
+      sb.from('sessions').delete().eq('user_id', staffId),
+      sb.from('vendors').update({ revision: v.revision + 1 }).eq('id', v.id),
+      sb
+        .from('users')
+        .select('id, login, display_name, staff_role, staff_active, must_change')
+        .eq('vendor_id', v.id)
+        .not('staff_role', 'is', null)
+        .order('created_at', { ascending: true }),
+    ]);
+    if (listRes.error) fail(500, 'Could not load staff list.');
+    return (listRes.data || []).map((row) => ({
+      id: row.id,
+      login: row.login,
+      name: row.display_name,
+      role: row.staff_role,
+      active: row.staff_active,
+      mustChange: row.must_change,
+    }));
   },
 
-  async getStaffWorkspace(userId: string): Promise<Record<string, unknown>> {
-    const u = await getUserRow(userId);
+  async getStaffWorkspace(
+    userId: string,
+    knownUser?: { vendor_id: string | null; display_name: string; role: UserRole }
+  ): Promise<Record<string, unknown>> {
+    const u = knownUser
+      ? { display_name: knownUser.display_name, staff_role: knownUser.role, role: knownUser.role, vendor_id: knownUser.vendor_id }
+      : await getUserRow(userId);
     const v = await requireRestaurant(u.vendor_id);
     return staffView(v, u);
   },
 
-  async runStaffAction(userId: string, b: Record<string, any>): Promise<Record<string, unknown>> {
+  async runStaffAction(
+    userId: string,
+    b: Record<string, any>,
+    knownUser?: { id: string; vendor_id: string | null; display_name: string; role: UserRole }
+  ): Promise<Record<string, unknown>> {
     const sb = getSupabaseAdmin();
-    const u = await getUserRow(userId);
+    const u = knownUser
+      ? { id: knownUser.id, display_name: knownUser.display_name, staff_role: knownUser.role, role: knownUser.role, vendor_id: knownUser.vendor_id }
+      : await getUserRow(userId);
     const v = await requireRestaurant(u.vendor_id);
     if (!['Active', 'Trial'].includes(vendorStatus(v))) fail(403, 'Restaurant account is inactive.');
     const role = (u.staff_role || u.role) as UserRole;
@@ -1414,6 +1495,9 @@ export const supabaseRepository: ServerRepository = {
     if (!updatedPlatform) fail(409, 'Admin records changed. Reload first.');
     invalidatePlatformCache();
 
+    const vendorUpdates: Promise<void>[] = [];
+    const resultVendors: VendorRecord[] = [];
+
     for (const newV of list) {
       let old = existingVendors.get(newV.id);
       if (!old) {
@@ -1477,20 +1561,55 @@ export const supabaseRepository: ServerRepository = {
         monthlyAdmin: old.monthlyAdmin,
       };
       if (JSON.stringify(meta) !== JSON.stringify(oldMeta) || data !== old.data) {
-        await sb
-          .from('vendors')
-          .update({ meta, data, revision: old.revision + 1 })
-          .eq('id', old.id);
+        const targetId = old.id;
+        const nextRevision = old.revision + 1;
+        vendorUpdates.push(
+          Promise.resolve(
+            sb
+              .from('vendors')
+              .update({ meta, data, revision: nextRevision })
+              .eq('id', targetId)
+          ).then(({ error: vErr }) => {
+            if (vErr) fail(500, 'Could not update vendor records.');
+          })
+        );
+        resultVendors.push({
+          ...old,
+          country: meta.country,
+          referralAffiliateId: meta.referralAffiliateId,
+          referralCode: meta.referralCode,
+          trialEnd: meta.trialEnd,
+          archived: meta.archived,
+          accountStatus: meta.accountStatus,
+          monthlyAdmin: meta.monthlyAdmin,
+          data,
+          revision: nextRevision,
+        });
+      } else {
+        resultVendors.push(old);
       }
     }
 
-    return supabaseRepository.getRegistry();
+    const [, seatCounts] = await Promise.all([
+      Promise.all(vendorUpdates),
+      getSeatCounts(),
+    ]);
+
+    return {
+      categoryPlans: plans,
+      revision: cur.revision + 1,
+      vendors: resultVendors.map((v) => ({
+        ...v,
+        staffCount: seatCounts.get(v.id)?.staffCount || 0,
+        chefCount: seatCounts.get(v.id)?.chefCount || 0,
+      })),
+    };
   },
 
   async getAffiliates(): Promise<{ affiliates: AffiliateSummary[] }> {
     const sb = getSupabaseAdmin();
     const [vendors, affRes, payRes] = await Promise.all([
-      getAllVendors(),
+      getVendorSummaries(),
       sb.from('affiliates').select('*').order('created_at', { ascending: false }),
       sb.from('affiliate_payouts').select('*').order('month', { ascending: true }),
     ]);
@@ -1589,7 +1708,7 @@ export const supabaseRepository: ServerRepository = {
     const sb = getSupabaseAdmin();
     const [affRes, vendors, payRes] = await Promise.all([
       sb.from('affiliates').select('*').eq('id', affiliateId).maybeSingle(),
-      getAllVendors(),
+      getVendorSummaries(affiliateId),
       sb.from('affiliate_payouts').select('*').eq('affiliate_id', affiliateId).order('month', { ascending: true }),
     ]);
     if (affRes.error || !affRes.data) fail(404, 'Affiliate account not found.');

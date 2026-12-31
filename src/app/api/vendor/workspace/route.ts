@@ -18,7 +18,7 @@ export async function GET(req: Request) {
         return jsonOk({ unchanged: true, revision: since });
       }
     }
-    return jsonOk(await getServerRepository().getVendorWorkspace(user.id));
+    return jsonOk(await getServerRepository().getVendorWorkspace(user.id, user.vendor_id));
   } catch (error) {
     return handleRouteError(error);
   }
@@ -29,7 +29,12 @@ export async function PUT(req: Request) {
     assertSameOrigin(req);
     const user = await requireSessionUser(req, 'vendor');
     const body = await readJsonObject(req);
-    return jsonOk(await getServerRepository().saveVendorWorkspace(user.id, body.revision, body.data));
+    return jsonOk(
+      await getServerRepository().saveVendorWorkspace(user.id, body.revision, body.data, {
+        vendor_id: user.vendor_id,
+        display_name: user.display_name,
+      })
+    );
   } catch (error) {
     return handleRouteError(error);
   }

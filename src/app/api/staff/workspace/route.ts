@@ -18,7 +18,13 @@ export async function GET(req: Request) {
         return jsonOk({ unchanged: true, revision: since });
       }
     }
-    return jsonOk(await getServerRepository().getStaffWorkspace(user.id));
+    return jsonOk(
+      await getServerRepository().getStaffWorkspace(user.id, {
+        vendor_id: user.vendor_id,
+        display_name: user.display_name,
+        role: user.role,
+      })
+    );
   } catch (error) {
     return handleRouteError(error);
   }

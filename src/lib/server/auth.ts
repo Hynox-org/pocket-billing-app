@@ -95,11 +95,23 @@ export async function issueUserSession(res: NextResponse, userId: string): Promi
   res.cookies.set(SESSION_COOKIE, token, cookieOptions(Math.floor(SESSION_TTL_MS / 1000)));
 }
 
+const SESSION_CACHE_TTL_MS = 15_000;
+const sessionCache = new Map<string, { expiresAt: number; sessionExpiresAt: number; user: SessionUser }>();
+const affiliateSessionCache = new Map<string, { expiresAt: number; sessionExpiresAt: number; affiliateId: string }>();
+
+export function invalidateUserSessionsCache(userId: string): void {
+  for (const [key, entry] of sessionCache.entries()) {
+    if (entry.user.id === userId) sessionCache.delete(key);
+  }
+}
+
 export async function clearUserSession(req: Request, res: NextResponse): Promise<void> {
   const token = readCookie(req, SESSION_COOKIE);
   if (token) {
+    const tokenHash = hashToken(token);
+    sessionCache.delete(tokenHash);
     try {
-      await getSupabaseAdmin().from('sessions').delete().eq('token_hash', hashToken(token));
+      await getSupabaseAdmin().from('sessions').delete().eq('token_hash', tokenHash);
     } catch {
       // Ignore deletion errors on logout
     }
@@ -126,8 +138,10 @@ export async function issueAffiliateSession(res: NextResponse, affiliateId: stri
 export async function clearAffiliateSession(req: Request, res: NextResponse): Promise<void> {
   const token = readCookie(req, AFFILIATE_COOKIE);
   if (token) {
+    const tokenHash = hashToken(token);
+    affiliateSessionCache.delete(tokenHash);
     try {
-      await getSupabaseAdmin().from('affiliate_sessions').delete().eq('token_hash', hashToken(token));
+      await getSupabaseAdmin().from('affiliate_sessions').delete().eq('token_hash', tokenHash);
     } catch {
       // Ignore deletion errors on logout
     }
@@ -149,24 +163,52 @@ export interface SessionUser {
 export async function getSessionUser(req: Request): Promise<SessionUser | null> {
   const token = readCookie(req, SESSION_COOKIE);
   if (!token) return null;
+  const tokenHash = hashToken(token);
+  const now = Date.now();
+  const cached = sessionCache.get(tokenHash);
+  if (cached && cached.expiresAt > now && cached.sessionExpiresAt > now) {
+    return cached.user;
+  }
   const sb = getSupabaseAdmin();
-  const { data: session } = await sb
+  const { data: session, error } = await sb
     .from('sessions')
-    .select('user_id, expires_at')
-    .eq('token_hash', hashToken(token))
-    .gt('expires_at', Date.now())
+    .select('expires_at, user:users!inner(id, login, display_name, email, email_verified_at, role, staff_role, staff_active, vendor_id, must_change)')
+    .eq('token_hash', tokenHash)
+    .gt('expires_at', now)
+    .eq('user.staff_active', true)
     .maybeSingle();
-  if (!session) return null;
 
-  const { data: user } = await sb
-    .from('users')
-    .select('id, login, display_name, email, email_verified_at, role, staff_role, staff_active, vendor_id, must_change')
-    .eq('id', session.user_id)
-    .eq('staff_active', true)
-    .maybeSingle();
-  if (!user) return null;
+  let user: any = null;
+  let sessionExpiresAt = 0;
 
-  return {
+  if (!error && session) {
+    user = Array.isArray((session as any).user) ? (session as any).user[0] : (session as any).user;
+    sessionExpiresAt = Number(session.expires_at);
+  } else if (error) {
+    // Fallback if PostgREST relation cache isn't ready
+    const { data: s } = await sb
+      .from('sessions')
+      .select('user_id, expires_at')
+      .eq('token_hash', tokenHash)
+      .gt('expires_at', now)
+      .maybeSingle();
+    if (!s) return null;
+    sessionExpiresAt = Number(s.expires_at);
+    const { data: u } = await sb
+      .from('users')
+      .select('id, login, display_name, email, email_verified_at, role, staff_role, staff_active, vendor_id, must_change')
+      .eq('id', s.user_id)
+      .eq('staff_active', true)
+      .maybeSingle();
+    user = u;
+  }
+
+  if (!user) {
+    sessionCache.delete(tokenHash);
+    return null;
+  }
+
+  const sessionUser: SessionUser = {
     id: user.id,
     login: user.login,
     display_name: user.display_name,
@@ -176,6 +218,15 @@ export async function getSessionUser(req: Request): Promise<SessionUser | null> 
     vendor_id: user.vendor_id,
     must_change: Boolean(user.must_change),
   };
+
+  if (sessionCache.size > 500) sessionCache.clear();
+  sessionCache.set(tokenHash, {
+    expiresAt: now + SESSION_CACHE_TTL_MS,
+    sessionExpiresAt,
+    user: sessionUser,
+  });
+
+  return sessionUser;
 }
 
 export async function requireSessionUser(
@@ -213,14 +264,30 @@ export async function requireSessionUser(
 export async function getSessionAffiliateId(req: Request): Promise<string | null> {
   const token = readCookie(req, AFFILIATE_COOKIE);
   if (!token) return null;
+  const tokenHash = hashToken(token);
+  const now = Date.now();
+  const cached = affiliateSessionCache.get(tokenHash);
+  if (cached && cached.expiresAt > now && cached.sessionExpiresAt > now) {
+    return cached.affiliateId;
+  }
   const sb = getSupabaseAdmin();
   const { data: session } = await sb
     .from('affiliate_sessions')
     .select('affiliate_id, expires_at')
-    .eq('token_hash', hashToken(token))
-    .gt('expires_at', Date.now())
+    .eq('token_hash', tokenHash)
+    .gt('expires_at', now)
     .maybeSingle();
-  return session?.affiliate_id || null;
+  if (!session?.affiliate_id) {
+    affiliateSessionCache.delete(tokenHash);
+    return null;
+  }
+  if (affiliateSessionCache.size > 500) affiliateSessionCache.clear();
+  affiliateSessionCache.set(tokenHash, {
+    expiresAt: now + SESSION_CACHE_TTL_MS,
+    sessionExpiresAt: Number(session.expires_at),
+    affiliateId: session.affiliate_id,
+  });
+  return session.affiliate_id;
 }
 
 export async function requireSessionAffiliateId(req: Request): Promise<string> {
