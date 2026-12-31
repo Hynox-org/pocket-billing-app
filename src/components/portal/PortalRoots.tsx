@@ -174,23 +174,13 @@ const adminBody = (v: any, revision: number) => ({
 });
 
 function SyncBanner({ error, saving, recover, loading }: { error: string; saving: number; recover: () => void; loading: boolean }) {
-  const savedLabel = STORAGE_MODE === 'local' ? '✓ Saved locally (localStorage demo)' : '✓ Saved to server';
+  if (!error) return null;
   return (
-    <div className={'sync-banner ' + (error ? 'sync-error' : '')} role="status">
-      {error ? (
-        <>
-          <span>{error}</span>
-          <Btn variant="secondary" disabled={saving > 0} onClick={recover}>
-            Reload saved data
-          </Btn>
-        </>
-      ) : loading ? (
-        'Loading secure workspace…'
-      ) : saving > 0 ? (
-        'Saving changes…'
-      ) : (
-        savedLabel
-      )}
+    <div className="sync-banner sync-error" role="alert">
+      <span>{error}</span>
+      <Btn variant="secondary" disabled={saving > 0} onClick={recover}>
+        Reload saved data
+      </Btn>
     </div>
   );
 }
@@ -203,6 +193,7 @@ export function VendorRoot() {
       <main className="auth-shell">
         <div className="panel auth-card">
           <Brand />
+          {remote.loading && <p>Loading secure workspace…</p>}
           <SyncBanner {...remote} />
           <Btn variant="secondary" onClick={logout}>
             Sign out
@@ -258,6 +249,7 @@ export function AdminRoot() {
       <main className="auth-shell">
         <div className="panel auth-card">
           <Brand />
+          {remote.loading && <p>Loading secure workspace…</p>}
           <SyncBanner {...remote} />
           <Btn variant="secondary" onClick={logout}>
             Sign out
