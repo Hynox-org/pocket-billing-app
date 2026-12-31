@@ -16,6 +16,8 @@ export interface AuthMeResponse {
   role: UserRole;
   name: string;
   login: string;
+  email?: string | null;
+  emailVerified?: boolean;
   mustChange: boolean;
 }
 
@@ -90,7 +92,13 @@ export interface ServerRepository {
   getCategories(country?: string): Promise<PublicCategory[]>;
   createEnquiry(payload: EnquiryPayload): Promise<{ ok: boolean }>;
   listEnquiries(): Promise<EnquiryRecord[]>;
-  registerVendor(payload: RegisterPayload): Promise<{ userId: string; redirect: string }>;
+  registerVendor(payload: RegisterPayload): Promise<{ userId: string; email: string; name: string; businessName: string; verifyId: string; verifyToken: string; redirect: string }>;
+  createActivationEmailToken(userId: string, newEmail?: string): Promise<{ alreadyVerified: boolean; email: string; id?: string; token?: string; name?: string; expiresAt?: number }>;
+  deleteEmailVerification(id: string): Promise<void>;
+  confirmEmailVerification(token: string): Promise<{ ok: boolean; email: string; name: string; businessName: string; shouldSendWelcome: boolean }>;
+  createPasswordResetToken(input: { userId?: string; identifier?: string; phoneCountry?: string }): Promise<{ id: string; token: string; email: string; name: string; expiresAt: number } | null>;
+  deletePasswordResetToken(id: string): Promise<void>;
+  confirmPasswordReset(token: string, newPassword: string): Promise<{ email: string | null; name: string; redirect: string }>;
   authenticateUser(payload: LoginPayload): Promise<{ userId: string; redirect: string } | null>;
   getUserById(userId: string): Promise<AuthMeResponse | null>;
   changePassword(userId: string, currentPassword: string, newPassword: string): Promise<{ redirect: string }>;

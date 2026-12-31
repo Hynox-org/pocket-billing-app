@@ -5,7 +5,7 @@ import { getServerRepository } from '@/lib/server/repository';
 export async function POST(req: Request) {
   try {
     assertSameOrigin(req);
-    const user = await requireSessionUser(req, undefined, false);
+    const user = await requireSessionUser(req, undefined, false, false);
     const body = await readJsonObject(req, 10000);
     const result = await getServerRepository().changePassword(user.id, body.current_password, body.new_password);
     const res = jsonOk(result);

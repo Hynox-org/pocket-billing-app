@@ -4,6 +4,7 @@ import type { NextResponse } from 'next/server';
 import { normalizePhone } from '@/lib/shared/countryPhone';
 import { getSupabaseAdmin } from '@/lib/server/supabaseAdmin';
 import { fail } from '@/lib/server/http';
+import { devWarn } from '@/lib/server/logger';
 import type { UserRole } from '@/lib/shared/types';
 
 const scrypt = promisify(scryptCb);
@@ -11,6 +12,8 @@ const scrypt = promisify(scryptCb);
 export const SESSION_COOKIE = 'pb_session';
 export const AFFILIATE_COOKIE = 'pb_affiliate_session';
 export const SESSION_TTL_MS = 7 * 86_400_000;
+export const EMAIL_VERIFY_TTL_MS = 24 * 60 * 60_000;
+export const PASSWORD_RESET_TTL_MS = 30 * 60_000;
 export const STAFF_ROLES: readonly string[] = ['waiter', 'chef'];
 
 export function loginName(value: unknown, role: 'vendor' | 'admin' | 'staff' = 'vendor', country = 'IN'): string {
@@ -133,6 +136,7 @@ export interface SessionUser {
   login: string;
   display_name: string;
   email: string | null;
+  email_verified: boolean;
   role: UserRole;
   vendor_id: string | null;
   must_change: boolean;
@@ -152,7 +156,7 @@ export async function getSessionUser(req: Request): Promise<SessionUser | null> 
 
   const { data: user } = await sb
     .from('users')
-    .select('id, login, display_name, email, role, staff_role, staff_active, vendor_id, must_change')
+    .select('id, login, display_name, email, email_verified_at, role, staff_role, staff_active, vendor_id, must_change')
     .eq('id', session.user_id)
     .eq('staff_active', true)
     .maybeSingle();
@@ -163,6 +167,7 @@ export async function getSessionUser(req: Request): Promise<SessionUser | null> 
     login: user.login,
     display_name: user.display_name,
     email: user.email,
+    email_verified: Boolean(user.email_verified_at),
     role: (user.staff_role || user.role) as UserRole,
     vendor_id: user.vendor_id,
     must_change: Boolean(user.must_change),
@@ -172,17 +177,31 @@ export async function getSessionUser(req: Request): Promise<SessionUser | null> 
 export async function requireSessionUser(
   req: Request,
   role?: 'vendor' | 'admin' | 'staff',
-  checkMustChange = true
+  checkMustChange = true,
+  checkEmailVerified = true
 ): Promise<SessionUser> {
+  const path = new URL(req.url).pathname;
   const user = await getSessionUser(req);
-  if (!user) fail(401, 'Sign in required.');
+  if (!user) {
+    devWarn('AUTH', `401 Unauthenticated access to ${req.method} ${path}`);
+    fail(401, 'Sign in required.');
+  }
   if (role === 'staff') {
-    if (!STAFF_ROLES.includes(user.role)) fail(403, 'Staff login required.');
+    if (!STAFF_ROLES.includes(user.role)) {
+      devWarn('AUTH', `403 Non-staff (${user.role}) blocked from ${path}`);
+      fail(403, 'Staff login required.');
+    }
   } else if (role && user.role !== role) {
+    devWarn('AUTH', `403 Role mismatch (has ${user.role}, needs ${role}) on ${path}`);
     fail(403, 'You do not have access to this portal.');
   }
   if (checkMustChange && user.must_change) {
+    devWarn('AUTH', `403 Password change required for user ${user.id} on ${path}`);
     fail(403, 'Change your temporary password before accessing the workspace.');
+  }
+  if (checkEmailVerified && user.role === 'vendor' && user.email && !user.email_verified) {
+    devWarn('AUTH', `403 Email not verified for user ${user.id} (${user.email}) on ${path}`);
+    fail(403, 'EMAIL_NOT_VERIFIED');
   }
   return user;
 }

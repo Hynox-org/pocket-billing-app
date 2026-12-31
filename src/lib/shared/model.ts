@@ -40,9 +40,9 @@ export function whatsappLink(order){
  return `https://wa.me/${digits}?text=${encodeURIComponent(receiptShareMessage(order))}`;
 }
 
-export function receiptShareMessage(order){
- const p=order.profile||{};const review=p.showReview&&/^https:\/\//i.test(p.reviewURL||'')?`\nReview us on Google: ${p.reviewURL}`:'';const vendor=p.showVendorLink&&/^https:\/\//i.test(p.vendorLink||'')&&p.vendorLink!==p.reviewURL?`\nVisit us: ${p.vendorLink}`:'';
- return `Thank you for visiting ${p.name||'our store'}${order.customer&&order.customer!=='Walk-in'?', '+order.customer:''}! Your invoice is attached.${review}${vendor}\nPowered by HYNOX`;
+export function receiptShareMessage(order,receiptUrl=''){
+ const p=order.profile||{};const review=p.showReview&&/^https:\/\//i.test(p.reviewURL||'')?`\nReview us on Google: ${p.reviewURL}`:'';const vendor=p.showVendorLink&&/^https:\/\//i.test(p.vendorLink||'')&&p.vendorLink!==p.reviewURL?`\nVisit us: ${p.vendorLink}`:'';const link=receiptUrl?`\nView & download your receipt PDF:\n${receiptUrl}`:'\nYour invoice is attached.';
+ return `Thank you for visiting ${p.name||'our store'}${order.customer&&order.customer!=='Walk-in'?', '+order.customer:''}!${link}${review}${vendor}\nPowered by HYNOX`;
 }
 export function upiPaymentURI(profile,total,reference){
  const pa=String(profile?.upiId||'').trim();

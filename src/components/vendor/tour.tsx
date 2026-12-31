@@ -22,7 +22,7 @@ function workspaceTour(type){
  {page:'reports',title:'Understand your sales',body:'Review daily sales, top products, payment channels, customer retention and inventory reports.',location:'Reports'},
  {page:'settings',settings:'tax',title:'Customize GST and receipts',body:'Set your GST rate, included or excluded prices, invoice details, and review link. Your defaults apply to new bills.',location:'Settings → GST & receipts'},
  {page:'settings',settings:'upi',title:'Set up payment QR',body:'Upload your own reusable UPI QR image. Show it at checkout with the exact bill amount; verify receipt manually.',location:'Settings → UPI payment setup'},
- {page:'assistant',title:'Try HYNOX Voice AI',body:'Ask about sales, stock or prepare a billing draft by text or voice. Choose a language and voice style; microphone permission is required before voice starts.',location:'Voice assistant / AI button'},
+ {page:'assistant',title:'HYNOX Voice AI (Coming soon)',body:'Voice-guided billing, natural-language sales queries, and automated order drafts are planned for a future update. For now, use New order, Customers, and Reports directly.',location:'Voice assistant / AI button'},
  {page:'settings',settings:'support',title:'Reach customer support',body:'Raise a ticket if you need help. Check the ticket status and HYNOX replies here.',location:'Settings → Customer support'}
  ]
 }

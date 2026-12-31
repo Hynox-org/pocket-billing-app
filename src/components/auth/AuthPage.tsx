@@ -88,7 +88,17 @@ export default function AuthPage({ path }: { path: string }) {
           ? { current_password: form.current_password, new_password: form.new_password }
           : { login: form.login, password: form.password, role, phone_country: phoneCountry };
       const result = await api<{ redirect: string }>(endpoint, { method: 'POST', body: payload });
-      if (!['/app', '/app?tour=1', '/admin', '/staff', '/change-password'].includes(result.redirect)) {
+      if (
+        ![
+          '/app',
+          '/app?tour=1',
+          '/admin',
+          '/staff',
+          '/change-password',
+          '/verify-email-pending',
+          '/verify-email-pending?sendError=1',
+        ].includes(result.redirect)
+      ) {
         throw new Error('Invalid account redirect');
       }
       window.location.assign(result.redirect);
@@ -136,7 +146,7 @@ export default function AuthPage({ path }: { path: string }) {
                   : 'Authorized HYNOX administrators only.'
                 : staff
                   ? 'Enter the staff ID and password provided by your restaurant owner.'
-                  : 'Enter your registered mobile number and password.'}
+                  : 'Enter your registered email or mobile number and password.'}
         </p>
         {STORAGE_MODE === 'local' && (
           <div className="notice" style={{ marginBottom: 14 }}>
@@ -194,7 +204,16 @@ export default function AuthPage({ path }: { path: string }) {
                 </div>
               )}
               {input('Referral code (optional)', 'referral_code', 'text', { maxLength: 40 })}
-              {input('Email (optional)', 'email', 'email', { autoComplete: 'email' })}
+              {input(
+                STORAGE_MODE === 'api' ? 'Email address' : 'Email (optional)',
+                'email',
+                'email',
+                {
+                  required: STORAGE_MODE === 'api',
+                  autoComplete: 'email',
+                  placeholder: 'you@business.com',
+                }
+              )}
               {input('Password (minimum 10 characters)', 'password', 'password', {
                 required: true,
                 minLength: 10,
@@ -217,20 +236,15 @@ export default function AuthPage({ path }: { path: string }) {
             </>
           ) : (
             <>
-              {admin || staff ? (
-                input(admin ? 'Admin email' : 'Staff ID', 'login', admin ? 'email' : 'text', {
+              {input(
+                admin ? 'Admin email' : staff ? 'Staff ID' : 'Email or mobile number',
+                'login',
+                admin ? 'email' : 'text',
+                {
                   required: true,
                   autoComplete: 'username',
-                })
-              ) : (
-                <CountryPhoneInput
-                  label="Mobile number"
-                  required
-                  value={form.login}
-                  country={phoneCountry}
-                  onCountryChange={setPhoneCountry}
-                  onChange={(value: string) => setForm((f) => ({ ...f, login: value }))}
-                />
+                  ...(!admin && !staff ? { placeholder: 'you@business.com or +911234567890' } : {}),
+                }
               )}
               {input(
                 admin && needsAdminSetup ? 'Create admin password (minimum 12 characters)' : 'Password',
@@ -267,7 +281,13 @@ export default function AuthPage({ path }: { path: string }) {
             {register ? (
               <a href="/login">Already registered? Sign in</a>
             ) : (
-              <a href="/signup">Create account / Start trial</a>
+              <>
+                <a href="/signup">Create account / Start trial</a>
+                <br />
+                <a href="/forgot-password" style={{ fontWeight: 600, fontSize: 13 }}>
+                  Forgot password?
+                </a>
+              </>
             )}
           </p>
         )}

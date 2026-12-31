@@ -34,6 +34,7 @@ create table if not exists public.users (
   login text not null unique,
   display_name text not null,
   email text,
+  email_verified_at timestamptz,
   role text not null check (role in ('vendor', 'admin')),
   vendor_id text references public.vendors(id) on delete cascade,
   password_hash text not null,
@@ -100,6 +101,34 @@ create table if not exists public.affiliate_payouts (
   primary key (vendor_id, month)
 );
 
+create table if not exists public.email_verifications (
+  id text primary key,
+  user_id text references public.users(id) on delete cascade,
+  email text not null,
+  token_hash text not null unique,
+  session_hash text not null unique,
+  expires_at bigint not null,
+  verified_at timestamptz,
+  consumed_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_email_verifications_user_id on public.email_verifications (user_id);
+create index if not exists idx_email_verifications_email on public.email_verifications (email);
+create index if not exists idx_email_verifications_expiry on public.email_verifications (expires_at);
+
+create table if not exists public.password_reset_tokens (
+  id text primary key,
+  user_id text not null references public.users(id) on delete cascade,
+  token_hash text not null unique,
+  expires_at bigint not null,
+  used_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_password_reset_user on public.password_reset_tokens (user_id);
+create index if not exists idx_password_reset_expiry on public.password_reset_tokens (expires_at);
+
 -- Enable Row Level Security on every table (default-deny for anon/authenticated keys).
 -- Next.js server routes access these tables exclusively with SUPABASE_SERVICE_ROLE_KEY.
 alter table public.platform enable row level security;
@@ -110,6 +139,8 @@ alter table public.enquiries enable row level security;
 alter table public.affiliates enable row level security;
 alter table public.affiliate_sessions enable row level security;
 alter table public.affiliate_payouts enable row level security;
+alter table public.email_verifications enable row level security;
+alter table public.password_reset_tokens enable row level security;
 
 -- Explicit grants for service_role (required on Supabase projects where default
 -- privileges on public schema tables are not automatically granted to service_role).
@@ -122,7 +153,9 @@ grant all privileges on table
   public.enquiries,
   public.affiliates,
   public.affiliate_sessions,
-  public.affiliate_payouts
+  public.affiliate_payouts,
+  public.email_verifications,
+  public.password_reset_tokens
 to service_role;
 
 revoke all privileges on table
@@ -133,5 +166,7 @@ revoke all privileges on table
   public.enquiries,
   public.affiliates,
   public.affiliate_sessions,
-  public.affiliate_payouts
+  public.affiliate_payouts,
+  public.email_verifications,
+  public.password_reset_tokens
 from anon, authenticated;

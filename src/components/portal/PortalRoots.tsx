@@ -45,7 +45,9 @@ function useRemoteState(endpoint: string, unwrap: (r: any) => any, loginRedirect
       setValue(v);
       failed.current = false;
     } catch (e: any) {
-      if (e?.status === 401 || e?.status === 403) {
+      if (e?.status === 403 && e?.message === 'EMAIL_NOT_VERIFIED') {
+        window.location.replace('/verify-email-pending');
+      } else if (e?.status === 401 || e?.status === 403) {
         window.location.replace(loginRedirect);
       } else {
         setError(e?.message || 'Failed to load workspace.');

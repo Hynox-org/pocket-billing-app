@@ -18,8 +18,11 @@ import {
 } from '@/lib/shared/model';
 import { getSupabaseAdmin } from '@/lib/server/supabaseAdmin';
 import {
+  EMAIL_VERIFY_TTL_MS,
+  PASSWORD_RESET_TTL_MS,
   getDummyHash,
   hashPassword,
+  hashToken,
   loginName,
   STAFF_ROLES,
   strongPassword,
@@ -585,13 +588,23 @@ export const supabaseRepository: ServerRepository = {
     return (data || []) as EnquiryRecord[];
   },
 
-  async registerVendor(payload: RegisterPayload): Promise<{ userId: string; redirect: string }> {
+  async registerVendor(payload: RegisterPayload): Promise<{ userId: string; email: string; name: string; businessName: string; verifyId: string; verifyToken: string; redirect: string }> {
     const sb = getSupabaseAdmin();
     const x = await validateBusinessDetails(payload);
+    if (!x.email) fail(400, 'Enter a valid email address to verify your account.');
     if (!strongPassword(payload.password)) fail(400, 'Use a password between 10 and 128 characters.');
 
     const { data: existing } = await sb.from('users').select('id').eq('login', x.mobile).maybeSingle();
-    if (existing) fail(409, 'An account already exists. Sign in instead.');
+    if (existing) fail(409, 'An account already exists for this mobile number. Sign in instead.');
+
+    const { data: existingEmail } = await sb
+      .from('users')
+      .select('id')
+      .eq('email', x.email)
+      .eq('role', 'vendor')
+      .is('staff_role', null)
+      .maybeSingle();
+    if (existingEmail) fail(409, 'An account already exists for this email address. Sign in instead.');
 
     let referralAffiliateId: string | null = null;
     let referralCode: string | null = null;
@@ -626,6 +639,7 @@ export const supabaseRepository: ServerRepository = {
       login: x.mobile,
       display_name: x.name,
       email: x.email,
+      email_verified_at: null,
       role: 'vendor',
       vendor_id: vendor.id,
       password_hash: passwordHash,
@@ -639,34 +653,367 @@ export const supabaseRepository: ServerRepository = {
       if (userErr.code === '23505') fail(409, 'An account already exists. Sign in instead.');
       fail(500, 'Could not create user account.');
     }
-    return { userId, redirect: '/app?tour=1' };
+
+    const now = Date.now();
+    await sb.from('email_verifications').delete().lt('expires_at', now);
+    const verifyId = randomUUID();
+    const verifyToken = randomBytes(32).toString('base64url');
+    const sessionPlaceholder = randomBytes(32).toString('base64url');
+    const { error: vErr } = await sb.from('email_verifications').insert({
+      id: verifyId,
+      user_id: userId,
+      email: x.email,
+      token_hash: hashToken(verifyToken),
+      session_hash: hashToken(sessionPlaceholder),
+      expires_at: now + EMAIL_VERIFY_TTL_MS,
+      created_at: new Date(now).toISOString(),
+    });
+    if (vErr) {
+      await sb.from('users').delete().eq('id', userId);
+      await sb.from('vendors').delete().eq('id', vendor.id);
+      fail(500, 'Could not create verification token. Ensure the latest schema SQL has been run in Supabase.');
+    }
+
+    return {
+      userId,
+      email: x.email,
+      name: x.name,
+      businessName: x.business,
+      verifyId,
+      verifyToken,
+      redirect: '/verify-email-pending',
+    };
+  },
+
+  async createActivationEmailToken(userId: string, newEmailRaw?: string) {
+    const sb = getSupabaseAdmin();
+    const user = await getUserRow(userId);
+    if (user.email_verified_at) {
+      return { alreadyVerified: true as const, email: String(user.email || '') };
+    }
+
+    let email = String(user.email || '').trim().toLowerCase();
+    if (typeof newEmailRaw === 'string' && newEmailRaw.trim()) {
+      const candidate = str(newEmailRaw, 160).toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(candidate)) {
+        fail(400, 'Enter a valid email address.');
+      }
+      if (candidate !== email) {
+        const { data: existingEmail } = await sb
+          .from('users')
+          .select('id')
+          .eq('email', candidate)
+          .eq('role', 'vendor')
+          .is('staff_role', null)
+          .neq('id', userId)
+          .maybeSingle();
+        if (existingEmail) fail(409, 'Another account already uses this email address.');
+        const { error: uErr } = await sb
+          .from('users')
+          .update({ email: candidate, email_verified_at: null })
+          .eq('id', userId);
+        if (uErr) fail(500, 'Could not update email address.');
+        email = candidate;
+      }
+    }
+
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      fail(400, 'Enter a valid email address.');
+    }
+
+    const now = Date.now();
+    await sb.from('email_verifications').delete().lt('expires_at', now);
+
+    const { data: recent } = await sb
+      .from('email_verifications')
+      .select('id, created_at, email')
+      .eq('user_id', userId)
+      .is('consumed_at', null)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (recent && recent.email === email && now - new Date(recent.created_at).getTime() < 30_000) {
+      fail(429, 'Please wait 30 seconds before requesting another verification email.');
+    }
+
+    await sb.from('email_verifications').delete().eq('user_id', userId).is('consumed_at', null);
+
+    const id = randomUUID();
+    const token = randomBytes(32).toString('base64url');
+    const sessionPlaceholder = randomBytes(32).toString('base64url');
+    const expiresAt = now + EMAIL_VERIFY_TTL_MS;
+
+    const { error } = await sb.from('email_verifications').insert({
+      id,
+      user_id: userId,
+      email,
+      token_hash: hashToken(token),
+      session_hash: hashToken(sessionPlaceholder),
+      expires_at: expiresAt,
+      created_at: new Date(now).toISOString(),
+    });
+    if (error) fail(500, 'Could not start email verification. Ensure the latest schema SQL has been run.');
+
+    return {
+      alreadyVerified: false as const,
+      id,
+      token,
+      email,
+      name: String(user.display_name || ''),
+      expiresAt,
+    };
+  },
+
+  async deleteEmailVerification(id: string): Promise<void> {
+    if (!validId(id)) return;
+    await getSupabaseAdmin().from('email_verifications').delete().eq('id', id);
+  },
+
+  async confirmEmailVerification(tokenRaw: string) {
+    const token = str(tokenRaw, 120);
+    if (!/^[A-Za-z0-9_-]{30,100}$/.test(token)) {
+      fail(400, 'Invalid verification link.');
+    }
+    const sb = getSupabaseAdmin();
+    const { data: row, error } = await sb
+      .from('email_verifications')
+      .select('*')
+      .eq('token_hash', hashToken(token))
+      .maybeSingle();
+    if (error) fail(500, 'Could not verify email link.');
+    if (!row) fail(404, 'Verification link is invalid or was replaced by a newer email.');
+    if (!row.user_id) fail(410, 'This old verification link is no longer valid. Please sign in to resend a new link.');
+
+    const { data: user } = await sb
+      .from('users')
+      .select('id, email, display_name, vendor_id, email_verified_at')
+      .eq('id', row.user_id)
+      .maybeSingle();
+    if (!user) fail(404, 'Account not found for this verification link.');
+
+    if (row.consumed_at || user.email_verified_at) {
+      return {
+        ok: true,
+        email: row.email,
+        name: String(user.display_name || ''),
+        businessName: '',
+        shouldSendWelcome: false,
+      };
+    }
+
+    if (Number(row.expires_at) <= Date.now()) {
+      fail(410, 'This verification link has expired. Sign in to request a new link.');
+    }
+
+    if (String(user.email || '').toLowerCase() !== String(row.email || '').toLowerCase()) {
+      fail(409, 'Your email address was changed. Please use the latest verification link.');
+    }
+
+    const nowIso = new Date().toISOString();
+    const { data: updatedUser, error: uErr } = await sb
+      .from('users')
+      .update({ email_verified_at: nowIso })
+      .eq('id', user.id)
+      .is('email_verified_at', null)
+      .select('id')
+      .maybeSingle();
+    if (uErr) fail(500, 'Could not activate account.');
+
+    await sb
+      .from('email_verifications')
+      .update({ verified_at: nowIso, consumed_at: nowIso })
+      .eq('id', row.id);
+
+    const vendor = user.vendor_id ? await getVendorById(user.vendor_id) : null;
+
+    return {
+      ok: true,
+      email: row.email,
+      name: String(user.display_name || ''),
+      businessName: vendor?.name || 'your business',
+      shouldSendWelcome: Boolean(updatedUser),
+    };
+  },
+
+  async createPasswordResetToken(input: { userId?: string; identifier?: string; phoneCountry?: string }) {
+    const sb = getSupabaseAdmin();
+    let user: any = null;
+
+    if (input.userId) {
+      user = await getUserRow(input.userId);
+      if (!user.email) {
+        fail(400, 'No email address is linked to this account. Contact support to add an email first.');
+      }
+    } else {
+      const raw = str(input.identifier, 160);
+      if (!raw) fail(400, 'Enter your registered email address or mobile number.');
+      if (raw.includes('@')) {
+        const email = raw.toLowerCase();
+        const { data } = await sb
+          .from('users')
+          .select('*')
+          .eq('email', email)
+          .eq('role', 'vendor')
+          .is('staff_role', null)
+          .eq('staff_active', true)
+          .maybeSingle();
+        user = data;
+      } else {
+        const mobile = loginName(raw, 'vendor', input.phoneCountry || 'IN');
+        if (mobile) {
+          const { data } = await sb
+            .from('users')
+            .select('*')
+            .eq('login', mobile)
+            .eq('role', 'vendor')
+            .is('staff_role', null)
+            .eq('staff_active', true)
+            .maybeSingle();
+          user = data;
+        }
+      }
+      if (!user || !user.email) return null;
+    }
+
+    const now = Date.now();
+    await sb.from('password_reset_tokens').delete().lt('expires_at', now);
+
+    const { data: recent } = await sb
+      .from('password_reset_tokens')
+      .select('id, created_at')
+      .eq('user_id', user.id)
+      .is('used_at', null)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (recent && now - new Date(recent.created_at).getTime() < 30_000) {
+      if (input.userId) {
+        fail(429, 'Please wait 30 seconds before requesting another password reset link.');
+      }
+      return null;
+    }
+
+    await sb.from('password_reset_tokens').delete().eq('user_id', user.id).is('used_at', null);
+
+    const id = randomUUID();
+    const token = randomBytes(32).toString('base64url');
+    const expiresAt = now + PASSWORD_RESET_TTL_MS;
+
+    const { error } = await sb.from('password_reset_tokens').insert({
+      id,
+      user_id: user.id,
+      token_hash: hashToken(token),
+      expires_at: expiresAt,
+      created_at: new Date(now).toISOString(),
+    });
+    if (error) fail(500, 'Could not create password reset link. Ensure supabase/schema.sql has been run.');
+
+    return {
+      id,
+      token,
+      email: String(user.email),
+      name: String(user.display_name || ''),
+      expiresAt,
+    };
+  },
+
+  async deletePasswordResetToken(id: string): Promise<void> {
+    if (!validId(id)) return;
+    await getSupabaseAdmin().from('password_reset_tokens').delete().eq('id', id);
+  },
+
+  async confirmPasswordReset(tokenRaw: string, newPassword: string) {
+    const token = str(tokenRaw, 120);
+    if (!/^[A-Za-z0-9_-]{30,100}$/.test(token)) {
+      fail(400, 'Invalid password reset link.');
+    }
+    const sb = getSupabaseAdmin();
+    const { data: row, error } = await sb
+      .from('password_reset_tokens')
+      .select('*')
+      .eq('token_hash', hashToken(token))
+      .maybeSingle();
+    if (error) fail(500, 'Could not verify reset link.');
+    if (!row) fail(404, 'Password reset link is invalid or was replaced by a newer email.');
+    if (row.used_at) fail(409, 'This password reset link has already been used.');
+    if (Number(row.expires_at) <= Date.now()) {
+      fail(410, 'This password reset link has expired. Please request a new one.');
+    }
+
+    const user = await getUserRow(row.user_id);
+    const effectiveRole = (user.staff_role || user.role) as UserRole;
+    if (!strongPassword(newPassword, effectiveRole)) {
+      fail(400, `Use a password between ${effectiveRole === 'admin' ? 12 : 10} and 128 characters.`);
+    }
+
+    const { data: used, error: useErr } = await sb
+      .from('password_reset_tokens')
+      .update({ used_at: new Date().toISOString() })
+      .eq('id', row.id)
+      .is('used_at', null)
+      .select('id')
+      .maybeSingle();
+    if (useErr || !used) fail(409, 'This password reset link has already been used.');
+
+    const nextHash = await hashPassword(newPassword);
+    const { error: uErr } = await sb
+      .from('users')
+      .update({ password_hash: nextHash, must_change: false })
+      .eq('id', user.id);
+    if (uErr) {
+      await sb.from('password_reset_tokens').update({ used_at: null }).eq('id', row.id);
+      fail(500, 'Could not update password.');
+    }
+
+    await sb.from('sessions').delete().eq('user_id', user.id);
+
+    return {
+      email: user.email || null,
+      name: user.display_name || '',
+      redirect: effectiveRole === 'admin' ? '/admin/login' : STAFF_ROLES.includes(effectiveRole) ? '/staff/login' : '/login',
+    };
   },
 
   async authenticateUser(payload: LoginPayload): Promise<{ userId: string; redirect: string } | null> {
     const sb = getSupabaseAdmin();
     const role = payload.role === 'admin' ? 'admin' : payload.role === 'staff' ? 'staff' : 'vendor';
-    const login = loginName(payload.login, role, payload.phone_country || 'IN');
+    const rawLogin = str(payload.login, 160);
 
     let user: any = null;
-    if (login) {
-      if (role === 'staff') {
+    if (role === 'vendor' && rawLogin.includes('@')) {
+      const email = rawLogin.toLowerCase();
+      if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         const { data } = await sb
           .from('users')
           .select('*')
-          .eq('login', login)
-          .not('staff_role', 'is', null)
-          .eq('staff_active', true)
-          .maybeSingle();
-        user = data;
-      } else {
-        const { data } = await sb
-          .from('users')
-          .select('*')
-          .eq('login', login)
-          .eq('role', role)
+          .eq('email', email)
+          .eq('role', 'vendor')
           .is('staff_role', null)
           .maybeSingle();
         user = data;
+      }
+    } else {
+      const login = loginName(rawLogin, role, payload.phone_country || 'IN');
+      if (login) {
+        if (role === 'staff') {
+          const { data } = await sb
+            .from('users')
+            .select('*')
+            .eq('login', login)
+            .not('staff_role', 'is', null)
+            .eq('staff_active', true)
+            .maybeSingle();
+          user = data;
+        } else {
+          const { data } = await sb
+            .from('users')
+            .select('*')
+            .eq('login', login)
+            .eq('role', role)
+            .is('staff_role', null)
+            .maybeSingle();
+          user = data;
+        }
       }
     }
 
@@ -679,7 +1026,15 @@ export const supabaseRepository: ServerRepository = {
 
     return {
       userId: user.id,
-      redirect: user.must_change ? '/change-password' : role === 'admin' ? '/admin' : role === 'staff' ? '/staff' : '/app?tour=1',
+      redirect: user.must_change
+        ? '/change-password'
+        : role === 'admin'
+          ? '/admin'
+          : role === 'staff'
+            ? '/staff'
+            : user.email && !user.email_verified_at
+              ? '/verify-email-pending'
+              : '/app?tour=1',
     };
   },
 
@@ -690,6 +1045,8 @@ export const supabaseRepository: ServerRepository = {
       role: (u.staff_role || u.role) as UserRole,
       name: u.display_name,
       login: u.login,
+      email: u.email,
+      emailVerified: Boolean(u.email_verified_at),
       mustChange: Boolean(u.must_change),
     };
   },
