@@ -244,6 +244,16 @@ export function AdminRoot() {
       });
   }, []);
 
+  const updateEnquiryStatus = useCallback(async (id: string, status: string) => {
+    const res = await api<{ enquiry: any }>('/api/admin/enquiries', {
+      method: 'PATCH',
+      body: { id, status },
+    });
+    if (res?.enquiry?.id) {
+      setEnquiries((prev) => prev.map((e) => (e.id === res.enquiry.id ? res.enquiry : e)));
+    }
+  }, []);
+
   if (!r) {
     return (
       <main className="auth-shell">
@@ -294,6 +304,7 @@ export function AdminRoot() {
         onLogout={logout}
         enquiries={enquiries}
         onLoadEnquiries={loadEnquiries}
+        onUpdateEnquiryStatus={updateEnquiryStatus}
       />
     </>
   );

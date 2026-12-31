@@ -9,7 +9,13 @@ const id=()=>globalThis.crypto?.randomUUID?.()||`go-${Date.now()}-${Math.random(
 export const gamingStations=data=>(data.products||[]).filter(p=>p.category==='Gaming stations'&&p.available);
 export const stationCapacity=(g,pc)=>g.capacity[pc]??16;
 export const creditBalance=c=>c.minutes-(c.usage||[]).reduce((n,u)=>n+u.minutes,0);
-export const bookingOverlap=(a,b)=>a.stationId===b.stationId&&a.start<b.end&&b.start<a.end;
+export const bookingOverlap=(a,b)=>{
+ if(a.stationId!==b.stationId)return false;
+ if(a.end!=null&&b.end!=null)return a.start<b.end&&b.start<a.end;
+ if(a.end==null&&b.end==null)return a.start===b.start;
+ if(a.end==null)return a.start>=b.start&&a.start<b.end;
+ return b.start>=a.start&&b.start<a.end;
+};
 export function applyGamingOperation(data,action,now=Date.now()){
  const g=gamingState(data),stations=gamingStations(data);
  const station=pc=>stations.find(p=>p.id===pc)||fail('Select an available catalog gaming station.');
@@ -17,12 +23,15 @@ export function applyGamingOperation(data,action,now=Date.now()){
  switch(action.kind){
  case 'capacity':{
   station(action.stationId);const count=int(action.count,1,16,'Capacity must be 1–16 players.');
-  if(g.bookings.some(b=>b.stationId===action.stationId&&b.status==='Planned'&&b.end>now&&b.players>count)) fail('Existing planned reservations exceed this capacity.');
+  if(g.bookings.some(b=>b.stationId===action.stationId&&b.status==='Planned'&&(b.end==null||b.end>now)&&b.players>count)) fail('Existing planned reservations exceed this capacity.');
   g.capacity={...g.capacity,[action.stationId]:count};detail='Station planning capacity saved';break;
  }
  case 'booking':{
-  const pc=station(action.stationId),start=timestamp(action.start,'Choose a valid reservation start.'),end=timestamp(action.end,'Choose a valid reservation end.');
-  if(start<now||end<=start)fail('Choose a future start and a later end.');
+  const pc=station(action.stationId),start=timestamp(action.start,'Choose a valid reservation start.');
+  const hasEnd=action.end!==''&&action.end!==null&&action.end!==undefined;
+  const end=hasEnd?timestamp(action.end,'Choose a valid reservation end.'):null;
+  if(start<now)fail('Choose a future start time.');
+  if(end!==null&&end<=start)fail('End time must be after start time.');
   const players=int(action.players,1,stationCapacity(g,pc.id),'Player count exceeds station planning capacity.');
   const b={id:id(),stationId:pc.id,stationName:pc.name,customer:required(action.customer,'Enter customer name.'),start,end,players,status:'Planned',createdAt:now};
   if(g.bookings.some(x=>x.status==='Planned'&&bookingOverlap(x,b)))fail('This station already has an overlapping planned reservation.');

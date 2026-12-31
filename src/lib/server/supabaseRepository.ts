@@ -609,6 +609,22 @@ export const supabaseRepository: ServerRepository = {
     return (data || []) as EnquiryRecord[];
   },
 
+  async updateEnquiryStatus(id: string, statusRaw: string): Promise<EnquiryRecord> {
+    if (!validId(id)) fail(400, 'Invalid enquiry ID.');
+    const allowed = ['New', 'Contacted', 'Converted', 'Closed'];
+    const status = allowed.includes(statusRaw) ? statusRaw : '';
+    if (!status) fail(400, 'Choose a valid enquiry status.');
+    const { data, error } = await getSupabaseAdmin()
+      .from('enquiries')
+      .update({ status })
+      .eq('id', id)
+      .select('*')
+      .maybeSingle();
+    if (error) fail(500, 'Could not update enquiry status.');
+    if (!data) fail(404, 'Enquiry not found.');
+    return data as EnquiryRecord;
+  },
+
   async registerVendor(payload: RegisterPayload): Promise<{ userId: string; email: string; name: string; businessName: string; verifyId: string; verifyToken: string; redirect: string }> {
     const sb = getSupabaseAdmin();
     const x = await validateBusinessDetails(payload);

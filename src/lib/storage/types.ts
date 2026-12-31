@@ -92,6 +92,7 @@ export interface ServerRepository {
   getCategories(country?: string): Promise<PublicCategory[]>;
   createEnquiry(payload: EnquiryPayload): Promise<{ ok: boolean }>;
   listEnquiries(): Promise<EnquiryRecord[]>;
+  updateEnquiryStatus(id: string, status: string): Promise<EnquiryRecord>;
   registerVendor(payload: RegisterPayload): Promise<{ userId: string; email: string; name: string; businessName: string; verifyId: string; verifyToken: string; redirect: string }>;
   createActivationEmailToken(userId: string, newEmail?: string): Promise<{ alreadyVerified: boolean; email: string; id?: string; token?: string; name?: string; expiresAt?: number }>;
   deleteEmailVerification(id: string): Promise<void>;
