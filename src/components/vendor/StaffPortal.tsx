@@ -18,6 +18,7 @@ export default function StaffPortal({ logout }) {
   const [confirmed, setConfirmed] = useState(false);
   const [showQR, setShowQR] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const pending = useRef(false);
   const revRef = useRef(null);
   const [customer, setCustomer] = useState('');
@@ -107,7 +108,7 @@ export default function StaffPortal({ logout }) {
     <main className="content staff-workspace" style={{ maxWidth: 1000, margin: 'auto', paddingBottom: 40 }}>
       <header className="table-pending">
         <Brand />
-        <Btn variant="secondary" onClick={logout}>Sign out</Btn>
+        <Btn variant="secondary" loading={loggingOut} loadingText="Signing out…" onClick={async () => { if (loggingOut) return; setLoggingOut(true); try { await logout?.(); } finally { setLoggingOut(false); } }}>Sign out</Btn>
       </header>
       <p>{data.business} · {data.name} · {data.role === 'chef' ? 'Kitchen' : 'Waiter'}</p>
       {error && <p className="error" role="alert">{error}</p>}
@@ -204,7 +205,7 @@ export default function StaffPortal({ logout }) {
                     <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
                     Payment received and verified manually
                   </label>
-                  <Btn disabled={busy || !confirmed} onClick={() => action({ action: 'payment', tableId: t.id, orderId: bill.id, method, confirmed, customer, phone })}>
+                  <Btn disabled={!confirmed} loading={busy} loadingText="Recording…" onClick={() => action({ action: 'payment', tableId: t.id, orderId: bill.id, method, confirmed, customer, phone })}>
                     Record payment
                   </Btn>
                   <p>Leave pending for counter payment if the guest pays at billing.</p>
@@ -240,7 +241,7 @@ export default function StaffPortal({ logout }) {
                       </div>
                     ))}
                   </div>
-                  <Btn disabled={busy || !t.items.length} icon={ReceiptText} onClick={() => action({ action: 'prepare', tableId: t.id })}>Prepare Bill</Btn>
+                  <Btn disabled={!t.items.length} loading={busy} loadingText="Preparing…" icon={ReceiptText} onClick={() => action({ action: 'prepare', tableId: t.id })}>Prepare Bill</Btn>
                 </>
               )}
             </section>

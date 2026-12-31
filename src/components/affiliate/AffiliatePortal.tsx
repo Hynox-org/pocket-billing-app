@@ -37,7 +37,7 @@ function AffiliateAuth({register}){
    {field('Email address','email','email',{required:true,maxLength:150,autoComplete:'email'})}
    {field(register?'Password (minimum 10 characters)':'Password','password','password',{required:true,minLength:register?10:undefined,maxLength:128,autoComplete:register?'new-password':'current-password'})}
    {error&&<p role="alert" className="error">{error}</p>}
-   <button type="submit" className="btn primary" disabled={busy}>{busy?'Please wait…':register?'Create affiliate account':'Sign in'}</button>
+   <button type="submit" className={`btn primary${busy?' is-loading':''}`} disabled={busy} aria-busy={busy||undefined}>{busy&&<span className="btn-spinner" aria-hidden="true"/>}<span>{busy?'Please wait…':register?'Create affiliate account':'Sign in'}</span></button>
  </form><p className="auth-footer">{register?<a href="/affiliate/login">Already an affiliate? Sign in</a>:<a href="/affiliate/join">New affiliate? Join the program</a>}</p><a className="text-btn" href="/">Back to homepage</a></div></main>
 }
 function TotalsCard({entry}){
@@ -62,7 +62,7 @@ function AffiliateDashboard({initialDashboard=null}){
  const totals=Array.isArray(dashboard?.totalsByCurrency)?dashboard.totalsByCurrency:Array.isArray(dashboard?.totals)?dashboard.totals:Object.entries(dashboard?.totalsByCurrency||dashboard?.totals||{}).filter(([,value])=>value&&typeof value==='object').map(([currency,value])=>({currency,...value}));
  const count=dashboard?.referralCount??dashboard?.referralsCount??dashboard?.counts?.referrals??referralRows.length;
  return <main className="affiliate-workspace" style={{width:'100%',maxWidth:1120,margin:'0 auto',padding:'20px 14px 44px',...stack}}>
-  <header style={{...row,paddingBottom:8}}><a href="/" style={{textDecoration:'none'}}><Brand/></a><div style={{display:'flex',gap:6,flexWrap:'wrap'}}><Btn variant="secondary" icon={RefreshCw} onClick={refresh} disabled={busy}>Refresh</Btn><Btn variant="secondary" icon={LogOut} onClick={signOut} disabled={busy}>Sign out</Btn></div></header>
+  <header style={{...row,paddingBottom:8}}><a href="/" style={{textDecoration:'none'}}><Brand/></a><div style={{display:'flex',gap:6,flexWrap:'wrap'}}><Btn variant="secondary" icon={RefreshCw} onClick={refresh} loading={busy} loadingText="Refreshing…">Refresh</Btn><Btn variant="secondary" icon={LogOut} onClick={signOut} loading={busy} loadingText="Signing out…">Sign out</Btn></div></header>
   {error&&<p role="alert" className="error">{error}</p>}
   {!dashboard?<section className="panel" style={panel}>{busy?'Loading affiliate dashboard…':'Could not load affiliate data. Use Refresh to retry.'}</section>:<>
   <section className="panel" style={{...panel,...stack,background:'#e8f5ef'}}><div style={row}><div><div className="eyebrow">HYNOX AFFILIATE PARTNER</div><h1>Welcome, {profile.name||'partner'}</h1><p>Share your referral link and monitor your eligible earnings.</p></div><span className="pill">15% · first 6 subscription months</span></div></section>

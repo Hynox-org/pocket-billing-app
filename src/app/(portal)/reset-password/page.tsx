@@ -106,8 +106,9 @@ export default function ResetPasswordPage() {
                   {error}
                 </p>
               )}
-              <button type="submit" className="btn primary" disabled={busy}>
-                {busy ? 'Updating password…' : 'Update password'}
+              <button type="submit" className={`btn primary${busy ? ' is-loading' : ''}`} disabled={busy} aria-busy={busy || undefined}>
+                {busy && <span className="btn-spinner" aria-hidden="true" />}
+                <span>{busy ? 'Updating password…' : 'Update password'}</span>
               </button>
             </form>
           </>

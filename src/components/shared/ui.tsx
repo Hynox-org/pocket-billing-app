@@ -8,7 +8,10 @@ import {periods} from '@/lib/shared/config';
 
 function Brand(){return <div className="brand"><svg width="35" height="35" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="10" fill="#087f5b"/><path d="M10 9v16m14-16v16M10 17l7-4 7 4" fill="none" stroke="white" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"/></svg><span>Pocket <b>Billing</b><small>AI-ASSISTED POS · BY HYNOX</small></span></div>}
 
-function Btn({children,icon:Icon,onClick,variant='primary',className='',...props}: any){return <button className={`btn ${variant} ${className}`} type="button" onClick={onClick} {...props}>{Icon&&<Icon size={17}/>}<span>{children}</span></button>}
+function Btn({children,icon:Icon,onClick,variant='primary',className='',loading=false,loadingText,disabled,...props}: any){
+ const isDisabled=Boolean(disabled||loading);
+ return <button className={`btn ${variant} ${loading?'is-loading':''} ${className}`} type="button" onClick={isDisabled?undefined:onClick} disabled={isDisabled} aria-busy={loading||undefined} {...props}>{loading?<span className="btn-spinner" aria-hidden="true"/>:Icon&&<Icon size={17}/>}<span>{loading&&loadingText?loadingText:children}</span></button>;
+}
 
 function Empty({icon:Icon=ShoppingCart,title,detail,children}){return <div className="empty"><span className="empty-icon"><Icon size={28}/></span><strong>{title}</strong><p>{detail}</p>{children}</div>}
 

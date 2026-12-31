@@ -9,7 +9,7 @@ const panel={marginBottom:16,padding:16};
 const field=(name,v,set,attrs={})=><label className="field"><span>{name}</span><input style={inputStyle} value={v} onChange={e=>set(e.target.value)} {...attrs}/></label>;
 const select=(name,v,set,items)=><label className="field"><span>{name}</span><select style={inputStyle} value={v} onChange={e=>set(e.target.value)} required><option value="">Select</option>{items.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>;
 const actionButton=(text,disabled,onClick)=><button type="button" className="btn secondary" disabled={disabled} onClick={onClick}>{text}</button>;
-const formButton=(text,disabled)=><button className="btn primary" type="submit" disabled={disabled}>{text}</button>;
+const formButton=(text,disabled)=><button className={`btn primary${disabled?'':''}`} type="submit" disabled={disabled}>{text}</button>;
 const empty=()=>({productId:'',customer:'',quantity:'1',due:day(new Date()),depositExpected:'0',note:''});
 const batchEmpty=()=>({productId:'',quantity:'1',produced:day(new Date()),expiry:day(new Date()),batchCost:'0'});
 const recipeEmpty=()=>({productId:'',ingredient:'',quantity:'1',unit:'g',unitCost:'0'});

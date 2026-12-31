@@ -164,12 +164,14 @@ export default function PublicReceiptPage() {
 
             <button
               type="button"
-              className="btn primary"
+              className={`btn primary${downloading ? ' is-loading' : ''}`}
               style={{ width: '100%', justifyContent: 'center', minHeight: 46 }}
               onClick={handleDownload}
               disabled={downloading}
+              aria-busy={downloading || undefined}
             >
-              <Download size={18} /> {downloading ? 'Preparing PDF…' : 'Download PDF'}
+              {downloading ? <span className="btn-spinner" aria-hidden="true" /> : <Download size={18} />}
+              <span>{downloading ? 'Preparing PDF…' : 'Download PDF'}</span>
             </button>
           </>
         )}

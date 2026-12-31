@@ -73,8 +73,9 @@ export default function ForgotPasswordPage() {
                 {error}
               </p>
             )}
-            <button type="submit" className="btn primary" disabled={busy || STORAGE_MODE === 'local'}>
-              <Mail size={17} /> {busy ? 'Sending link…' : 'Send reset link'}
+            <button type="submit" className={`btn primary${busy ? ' is-loading' : ''}`} disabled={busy || STORAGE_MODE === 'local'} aria-busy={busy || undefined}>
+              {busy ? <span className="btn-spinner" aria-hidden="true" /> : <Mail size={17} />}
+              <span>{busy ? 'Sending link…' : 'Send reset link'}</span>
             </button>
           </form>
         )}

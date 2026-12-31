@@ -58,7 +58,7 @@ export function InventoryOperations({data,setData,notify,blocked=false}){
          {active==='price'&&<p className="tiny-note">These saved quote references do not automatically override checkout prices. Use the catalog price when billing.</p>}
          {active==='unit'&&<p className="tiny-note">Updates the actual wholesale catalog unit and minimum used by POS. No automatic stock conversions or fractional quantities.</p>}
          {error&&<p role="alert" className="error">{error}</p>}
-         <div style={{marginTop:12}}><button className="btn primary" type="submit">{saving?'Saving…':active==='receipt'?'Receive stock':active==='variant'?'Create POS SKU':active==='unit'?'Update catalog unit':'Save record'}</button></div>
+         <div style={{marginTop:12}}><button className={`btn primary${saving?' is-loading':''}`} disabled={saving} aria-busy={saving||undefined} type="submit">{saving&&<span className="btn-spinner" aria-hidden="true"/>}<span>{saving?'Saving…':active==='receipt'?'Receive stock':active==='variant'?'Create POS SKU':active==='unit'?'Update catalog unit':'Save record'}</span></button></div>
        </fieldset>
      </form>
    </div>

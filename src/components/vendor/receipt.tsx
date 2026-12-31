@@ -27,7 +27,7 @@ function UPIImageField({profile,set,notify}){
 
 const receiptLinkCache=new Map();
 
-function Receipt({data,applyReward,order,onClose,notify,markPaid,goSettings,onResumeGroup,readOnly=false}){
+function Receipt({data,applyReward,order,onClose,notify,markPaid,payingId=null,goSettings,onResumeGroup,readOnly=false}){
  useDialogLock(onClose);
  const [showReceiptQR,setShowReceiptQR]=useState(false);
  const [receivedMethod,setReceivedMethod]=useState(order.method==='Pay Later'?'Cash':order.method);
@@ -127,7 +127,7 @@ function Receipt({data,applyReward,order,onClose,notify,markPaid,goSettings,onRe
            {['Cash','Card','UPI / QR'].map(x=><option key={x}>{x}</option>)}
           </select>
          </label>
-         <Btn icon={CheckCircle2} variant="secondary" onClick={()=>markPaid(order.id,receivedMethod)}>Record payment received</Btn>
+         <Btn icon={CheckCircle2} variant="secondary" loading={payingId===order.id} loadingText="Recording…" onClick={()=>markPaid(order.id,receivedMethod)}>Record payment received</Btn>
         </>
        )}
       </aside>

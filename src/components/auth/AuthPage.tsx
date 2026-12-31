@@ -264,16 +264,19 @@ export default function AuthPage({ path }: { path: string }) {
               {error}
             </p>
           )}
-          <button type="submit" className="btn primary" disabled={busy}>
-            {busy
-              ? 'Please wait…'
-              : change
-                ? 'Change password'
-                : register
-                  ? 'Start my account'
-                  : admin && needsAdminSetup
-                    ? 'Create Super Admin'
-                    : 'Sign in'}
+          <button type="submit" className={`btn primary${busy ? ' is-loading' : ''}`} disabled={busy} aria-busy={busy || undefined}>
+            {busy && <span className="btn-spinner" aria-hidden="true" />}
+            <span>
+              {busy
+                ? 'Please wait…'
+                : change
+                  ? 'Change password'
+                  : register
+                    ? 'Start my account'
+                    : admin && needsAdminSetup
+                      ? 'Create Super Admin'
+                      : 'Sign in'}
+            </span>
           </button>
         </form>
         {!admin && !change && !staff && (

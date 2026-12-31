@@ -5084,7 +5084,7 @@ const ContactSection = () => {
                   };
                   const result = await api(isTrial ? '/api/auth/register' : '/api/enquiries', { method: 'POST', body: isTrial ? { ...details, password: t.password } : { ...details, contact_method: t.contact_method } });
                   if (isTrial) {
-                    if (!["/app","/app?tour=1"].includes(result.redirect)) throw new Error("Account created, but no valid portal redirect was returned. Please sign in.");
+                    if (!["/app","/app?tour=1","/verify-email-pending","/verify-email-pending?sendError=1"].includes(result.redirect)) throw new Error("Account created, but no valid portal redirect was returned. Please sign in.");
                     n((previous) => ({ ...previous, password: "" }));
                     window.location.assign(result.redirect);
                   } else {

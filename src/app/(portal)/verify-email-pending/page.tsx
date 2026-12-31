@@ -191,16 +191,19 @@ export default function VerifyEmailPendingPage() {
               <div style={{ display: 'grid', gap: 10, width: '100%' }}>
                 <button
                   type="button"
-                  className="btn primary"
+                  className={`btn primary${busy ? ' is-loading' : ''}`}
                   disabled={busy || cooldown > 0}
+                  aria-busy={busy || undefined}
                   onClick={() => resend()}
                 >
-                  <Mail size={16} />{' '}
-                  {busy
-                    ? 'Sending…'
-                    : cooldown > 0
-                      ? `Resend link (${cooldown}s)`
-                      : 'Resend verification email'}
+                  {busy ? <span className="btn-spinner" aria-hidden="true" /> : <Mail size={16} />}
+                  <span>
+                    {busy
+                      ? 'Sending…'
+                      : cooldown > 0
+                        ? `Resend link (${cooldown}s)`
+                        : 'Resend verification email'}
+                  </span>
                 </button>
                 <div style={{ display: 'flex', justifyContent: 'center', gap: 16, flexWrap: 'wrap' }}>
                   <button
