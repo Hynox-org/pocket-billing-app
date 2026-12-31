@@ -2,6 +2,7 @@
 'use client';
 import {api} from '@/lib/api';
 import {formatPrice,taxLabel} from '@/lib/shared/approvedPricing';
+import {marketMoney} from '@/lib/shared/marketPlans';
 import {CountryPhoneInput} from '@/components/shared/CountryPhoneInput';
 import {COUNTRIES,normalizePhone} from '@/lib/shared/countryPhone';
 import React from "react";
@@ -4961,7 +4962,7 @@ const ContactSection = () => {
               "Reduce unnecessary equipment costs, make digital billing convenient for customers and keep your business records organized."
             }
           </p>
-          <div className="mt-10 flex flex-col gap-3 sm:flex-row">
+          <div className="mt-10 hidden flex-col gap-3 sm:flex-row lg:flex">
             {enquiryInterests.map((e) => {
               let [r, a] = e;
               return (
@@ -5066,7 +5067,8 @@ const ContactSection = () => {
                 if (t.business_name.trim().length < 2) errors.business_name = "Please enter your business name.";
                 if (!normalizePhone(t.mobile,t.phone_country)) errors.mobile = "Enter a valid mobile number and country code.";
                 if (!categories.some((category) => category.name === t.business_type)) errors.business_type = "Please select an available business type.";
-                if (t.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t.email)) errors.email = "Enter a valid email or leave it blank.";
+                if (isTrial && !t.email.trim()) errors.email = "Please enter your email address.";
+                else if (t.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t.email.trim())) errors.email = isTrial ? "Enter a valid email address." : "Enter a valid email or leave it blank.";
                 if (!isTrial && t.contact_method === "email" && !t.email) errors.email = "Add an email to be contacted by email.";
                 if (isTrial && t.password.length < 10) errors.password = "Use at least 10 characters.";
                 i(errors);
@@ -5152,19 +5154,15 @@ const ContactSection = () => {
                   {categoryState === "ready" && categories.length === 0 && <p className="mt-1 text-sm text-sage">No categories are currently available. Please check back later.</p>}
                 </Field>
               </div>
-              {isTrial && (
+              {isTrial && selectedCategory && (
                 <div aria-live="polite" data-testid="selected-trial-duration" className="rounded-xl border border-line bg-mint p-4 text-sm text-ink">
-                  {selectedCategory ? (
-                    <>
-                      <p className="font-bold">{trialDays === 0 ? "No free trial configured for this category" : trialDays + (trialDays === 1 ? "-day free trial" : "-day free trial")}</p>
-                      <p className="mt-1 text-sage">{selectedCategory.name} · Your category's current trial duration is shown here before account creation.</p>{Number.isSafeInteger(selectedCategory.fee)&&<p className="mt-1 font-bold">Monthly subscription after trial: {new Intl.NumberFormat('en',{style:'currency',currency:selectedCategory.currency||'INR',currencyDisplay:'code'}).format(selectedCategory.fee/10**new Intl.NumberFormat('en',{style:'currency',currency:selectedCategory.currency||'INR'}).resolvedOptions().maximumFractionDigits)} / month {taxLabel(t.country)}</p>}{selectedCategory.quote?.seatFee>0&&<p>Staff or chef account: {formatPrice(selectedCategory.quote.seatFee,selectedCategory.currency)} each/month {taxLabel(t.country)}.</p>}{selectedCategory.quote?.total!=null&&<p>Total including GST: {formatPrice(selectedCategory.quote.total,selectedCategory.currency)}/month before any add-ons.</p>}
-                    </>
-                  ) : (
-                    <p className="font-semibold">Standard 15-day free trial. Select your business category to confirm your actual trial duration.</p>
+                  <p className="font-bold">{trialDays} day free trial</p>
+                  {selectedCategory.fee !== null && (
+                    <p className="mt-1 text-sage">Then {marketMoney(selectedCategory.fee, selectedCategory.currency || 'INR')}/month</p>
                   )}
                 </div>
               )}
-              <Field label="Email" optional={!0} error={r.email}>
+              <Field label="Email" optional={!isTrial} error={r.email}>
                 <input
                   data-testid="enquiry-email-input"
                   type="email"
